@@ -155,9 +155,27 @@ def _validate_graph_schema(data: dict[str, Any]) -> None:
             raise RuntimeError(
                 "graphify graph JSON node 'id' must be a non-empty string."
             )
-        if not isinstance(source_file, str) or not source_file:
+        # graphify's extractor emits symbol nodes (types, traits, macros —
+        # 394/1811 measured in a fresh `graphify extract` run, e.g. HashMap,
+        # Arc, Self) with `source_file: ""` — the empty string IS the
+        # symbol-node marker; only module/file nodes carry a real path.
+        # Demanding a non-empty source_file on every node rejects the
+        # tool's real output — which the CI graphify job proved for its
+        # whole lifetime (job failed at this validation, masked for a
+        # month behind the supply-chain DAG; fresh-then-committed
+        # snapshots agree: 392/1809 and 394/1811). The contract is
+        # therefore: source_file, WHEN PRESENT, must be a string (an
+        # empty one for symbol nodes is correct output); a wrong TYPE is
+        # corruption. Tracing stays honest without a strict non-empty
+        # rule because path matching uses exact equality: an empty
+        # source_file never matches a changed file, and a module node
+        # that genuinely lost its path surfaces in the
+        # "no node for '<path>'" fallback warning in _canonical_node_id.
+        if source_file is not None and not isinstance(source_file, str):
             raise RuntimeError(
-                "graphify graph JSON node 'source_file' must be a non-empty string."
+                "graphify graph JSON node 'source_file', when present, "
+                "must be a string (symbol nodes legitimately carry the "
+                "empty string as non-file markers)."
             )
         if node_id in seen_ids:
             raise RuntimeError(
