@@ -6,8 +6,20 @@
 //! default-on; no panic; typed. Re-homes W-P5. The message signing goes over
 //! `daf_crypto::sealed_canonical_bytes` — the `kem_ct ‖ aead_ct ‖ key_id ‖
 //! version` contract is owned there, not rebuilt here.
+//!
+//! The fabric seam lives in [`transport`]: sealed canonical bytes travel over
+//! mTLS ML-DSA-65 transport identities ([`FabricProfile`] combines the two);
+//! the transport wiring is provided by the implementor of
+//! [`FabricConnector`] — daf-http owns the rustls-backed one.
 
 use daf_crypto::{Keyring, PqcError, SealedEntry, sealed_canonical_bytes};
+
+pub mod transport;
+
+pub use transport::{
+    EnvelopeIdentity, FabricChannel, FabricConnector, FabricProfile, FabricTransportError,
+    PlaintextConnector, TransportIdentity, TransportKind,
+};
 
 /// Errors.
 #[derive(Debug, thiserror::Error)]
@@ -95,3 +107,30 @@ impl SecureMessaging {
 
 /// Backward-compat `Messaging` alias.
 pub type Messaging = SecureMessaging;
+
+impl SecureMessaging {
+    /// [`FabricProfile`] for this channel: the sealed-envelope side comes from
+    /// the keyring (`key_id` + `version` — the exact fields that sit at the
+    /// end of the canonical bytes), the transport side from the caller's
+    /// mTLS identity. Send/receive behavior is unchanged: the profile is an
+    /// attachment to the channel, not a second wire format.
+    ///
+    /// # Errors
+    /// `MessagingError` when the keyring has no envelope identity.
+    pub fn fabric_profile(
+        &self,
+        transport: crate::TransportIdentity,
+    ) -> Result<crate::FabricProfile, MessagingError> {
+        let key_id = self.keyring.key_id().to_string();
+        if key_id.is_empty() {
+            return Err(MessagingError::Malformed);
+        }
+        Ok(crate::FabricProfile {
+            transport,
+            envelope: crate::EnvelopeIdentity {
+                key_id,
+                version: self.keyring.version(),
+            },
+        })
+    }
+}
