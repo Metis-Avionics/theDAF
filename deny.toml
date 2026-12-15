@@ -48,6 +48,13 @@ allow = [
     "Unicode-3.0",
     "Unlicense",
     "Zlib",
+    # Added 2026-12-15 (CIA TLS wave): `ISC` is carried by the pinned TLS stack
+    # (rustls 0.23.49's rustls-webpki 0.103.17 + untrusted 0.9.0, and
+    # aws-lc-rs 1.20.0 / aws-lc-sys 0.48.0); `MIT-0` rides aws-lc-sys's bundled
+    # third-party expression. Both OSI-approved; every carrier is exact-pinned
+    # in [tls].
+    "ISC",
+    "MIT-0",
 ]
 
 [bans]

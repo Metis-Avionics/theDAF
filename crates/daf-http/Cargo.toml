@@ -10,4 +10,35 @@ keywords = ["data-access", "http", "axum"]
 [dependencies]
 daf-core = { path = "../daf-core", version = "0.3.2" }
 daf-application = { path = "../daf-application", version = "0.3.2" }
+daf-messaging.workspace = true
+daf-crypto.workspace = true
 axum = { version = "0.7", features = ["macros"] }
+thiserror.workspace = true
+# TLS 1.3-only termination (see the workspace pins for the exact-pin story):
+# rustls =0.23.49 without `tls12`, prefer-post-quantum on (hybrid
+# X25519MLKEM768 first).
+rustls = { version = "=0.23.49", default-features = false, features = [
+    "aws_lc_rs", "std", "logging", "prefer-post-quantum",
+] }
+rustls-pki-types.workspace = true
+
+[dev-dependencies]
+# The TLS 1.2 rejection test needs a TLS 1.2-capable CLIENT; this feature is
+# enabled for tests only — the shipped profiles cannot request TLS 1.2 (the
+# configured versions are TLS 1.3-only and the `tls12` feature stays off in
+# the library build).
+rustls = { version = "=0.23.49", default-features = false, features = [
+    "aws_lc_rs", "std", "logging", "prefer-post-quantum", "tls12",
+] }
+rcgen.workspace = true
+time.workspace = true
+# Real-socket termination test plumbing (dev-only: the library exports
+# profiles, not an HTTP-serving loop).
+tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time"] }
+# No features of its own beyond the core: the crypto provider is owned by the
+# pinned rustls (aws_lc_rs); `tls12` rides our dev rustls declaration only.
+tokio-rustls.workspace = true
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["client", "http1", "server", "tokio"] }
+http-body-util = "0.1"
+

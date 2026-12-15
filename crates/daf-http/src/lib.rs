@@ -1,5 +1,10 @@
-#![allow(deprecated)]
+#![allow(deprecated)] // pre-existing: UserId remains the 0.2 compat adapter
 #![allow(clippy::assertions_on_constants)]
+//! daf-http — transport adapters for the Data Access Factory: the axum
+//! router over [`daf_application::DataAccess`] plus the TLS 1.3-only
+//! termination profiles (`tls`: edge + internal mTLS, hybrid post-quantum).
+
+pub mod tls;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
