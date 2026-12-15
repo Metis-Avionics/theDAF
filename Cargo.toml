@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/daf-core",
     "crates/daf-crypto",
+    "crates/daf-six",
     "crates/daf-application",
     "crates/daf-repository",
     "crates/daf-algorithms",
@@ -55,6 +56,7 @@ rig-core = { version = "=0.48.0-rc.2", default-features = false }
 # daf-agents sits at the top.
 daf-crypto = { path = "crates/daf-crypto", version = "0.3.2" }
 daf-core = { path = "crates/daf-core", version = "0.3.2" }
+daf-six = { path = "crates/daf-six", version = "0.3.2" }
 daf-repository = { path = "crates/daf-repository", version = "0.3.2" }
 daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.2" }
 daf-runtime = { path = "crates/daf-runtime", version = "0.3.2" }

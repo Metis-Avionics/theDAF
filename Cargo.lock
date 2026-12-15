@@ -474,6 +474,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "daf-six"
+version = "0.3.2"
+dependencies = [
+ "daf-core",
+ "thesix",
+ "tokio",
+]
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
