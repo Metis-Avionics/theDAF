@@ -8,7 +8,7 @@ repository.workspace = true
 keywords = ["data-access", "repository", "cache"]
 
 [dependencies]
-thesix.workspace = true
+daf-crypto.workspace = true
 daf-core = { path = "../daf-core", version = "0.3.2" }
 daf-repository = { path = "../daf-repository", version = "0.3.2" }
 async-trait.workspace = true
@@ -18,3 +18,6 @@ hex.workspace = true
 chrono.workspace = true
 serde_json.workspace = true
 tracing = "0.1"
+
+[dev-dependencies]
+thesix.workspace = true

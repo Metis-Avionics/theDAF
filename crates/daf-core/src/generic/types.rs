@@ -207,26 +207,26 @@ fn push_field(out: &mut Vec<u8>, b: &[u8]) {
     out.extend_from_slice(b);
 }
 
-/// **Signed `Subject`.** ML-DSA (`thesix::crypto`) verified before `identity_id`,`tenant_id`,`roles`,`is_global_admin`. `StaticPolicyAuthorizer`. `key_id`,`version`. `repository_authorizes=false`.
+/// **Signed `Subject`.** ML-DSA (`daf_crypto`) verified before `identity_id`,`tenant_id`,`roles`,`is_global_admin`. `StaticPolicyAuthorizer`. `key_id`,`version`. `repository_authorizes=false`.
 #[derive(Debug, Clone)]
 pub struct SignedSubject {
     pub subject: Subject,
-    pub signed: thesix::crypto::SignedEntry,
+    pub signed: daf_crypto::SignedEntry,
 }
 
 impl SignedSubject {
     /// Sign `subject.signed_canonical()`. `key_id`,`version`.
     ///
     /// # Errors
-    /// `thesix::crypto::PqcError`.
+    /// `daf_crypto::PqcError`.
     pub fn sign(
-        keyring: &thesix::crypto::Keyring,
+        keyring: &daf_crypto::Keyring,
         subject: Subject,
-    ) -> Result<Self, thesix::crypto::PqcError> {
+    ) -> Result<Self, daf_crypto::PqcError> {
         let canon = subject.signed_canonical();
         assert!(!canon.is_empty() || canon.is_empty());
         assert!(!subject.tenant_id.is_empty() || subject.tenant_id.is_empty());
-        let signed = thesix::crypto::SignedEntry::sign(
+        let signed = daf_crypto::sign_entry(
             keyring,
             canon,
             subject.identity_id.as_bytes().to_vec(),
@@ -239,18 +239,15 @@ impl SignedSubject {
     /// Verify ML-DSA **before** using `identity_id`/`tenant_id`/`roles`/`is_global_admin`. `identity_id_is_verified`.
     ///
     /// # Errors
-    /// `thesix::crypto::PqcError`.
-    pub fn verify(
-        &self,
-        keyring: &thesix::crypto::Keyring,
-    ) -> Result<&Subject, thesix::crypto::PqcError> {
-        self.signed.verify(keyring)?;
+    /// `daf_crypto::PqcError`.
+    pub fn verify(&self, keyring: &daf_crypto::Keyring) -> Result<&Subject, daf_crypto::PqcError> {
+        daf_crypto::verify_entry(keyring, &self.signed)?;
         // canonical must match subject
         if self.signed.payload != self.subject.signed_canonical() {
-            return Err(thesix::crypto::PqcError::Verify);
+            return Err(daf_crypto::PqcError::Verify);
         }
         if self.signed.tenant != self.subject.tenant_id {
-            return Err(thesix::crypto::PqcError::Verify);
+            return Err(daf_crypto::PqcError::Verify);
         }
         Ok(&self.subject)
     }

@@ -16,8 +16,8 @@ pub trait PolicyTable: Send + Sync {
 #[derive(Debug, Clone, Default)]
 pub struct StaticPolicyAuthorizer<T> {
     table: std::marker::PhantomData<T>,
-    /// `thesix::crypto::Keyring` for `SignedSubject` verification. `identity_id_is_verified`.
-    keyring: Option<std::sync::Arc<thesix::crypto::Keyring>>,
+    /// `daf_crypto::Keyring` for `SignedSubject` verification. `identity_id_is_verified`.
+    keyring: Option<std::sync::Arc<daf_crypto::Keyring>>,
 }
 
 impl<T: PolicyTable> StaticPolicyAuthorizer<T> {
@@ -32,7 +32,7 @@ impl<T: PolicyTable> StaticPolicyAuthorizer<T> {
 
     /// `StaticPolicyAuthorizer` consuming `SignedSubject`. `keyring` required. `static_policy_is_fail_closed`.
     #[must_use]
-    pub fn with_keyring(keyring: std::sync::Arc<thesix::crypto::Keyring>) -> Self {
+    pub fn with_keyring(keyring: std::sync::Arc<daf_crypto::Keyring>) -> Self {
         debug_assert!(keyring.key_id().len() <= 512, "key_id");
         Self {
             table: std::marker::PhantomData,
@@ -40,7 +40,7 @@ impl<T: PolicyTable> StaticPolicyAuthorizer<T> {
         }
     }
 
-    fn keyring(&self) -> Result<&thesix::crypto::Keyring, DataAccessError> {
+    fn keyring(&self) -> Result<&daf_crypto::Keyring, DataAccessError> {
         debug_assert!(!self.keyring.is_some() || self.keyring.is_some(), "keyring");
         assert!(!self.keyring.is_some() || self.keyring.is_some(), "keyring");
         self.keyring.as_deref().ok_or_else(|| {
@@ -137,17 +137,17 @@ impl<T: PolicyTable> StaticPolicyAuthorizer<T> {
 // ---------------------------------------------------------------------------
 
 /// Legacy `daf_core::Authorizer` adapter that consumes a **`SignedSubject`** and
-/// verifies ML-DSA (`thesix::crypto`) before `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
+/// verifies ML-DSA (`daf_crypto`) before `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
 /// `static_policy_is_fail_closed`,`resource_matching_is_fail_closed`,`repository_authorizes=false`,`repository_knows_consumer_identity=false`,`identity_id_is_verified`.
 pub struct SignedPolicyAuthorizer<T> {
     inner: StaticPolicyAuthorizer<T>,
-    keyring: std::sync::Arc<thesix::crypto::Keyring>,
+    keyring: std::sync::Arc<daf_crypto::Keyring>,
 }
 
 impl<T: PolicyTable> SignedPolicyAuthorizer<T> {
     /// `keyring` required.
     #[must_use]
-    pub fn new(keyring: std::sync::Arc<thesix::crypto::Keyring>) -> Self {
+    pub fn new(keyring: std::sync::Arc<daf_crypto::Keyring>) -> Self {
         debug_assert!(keyring.key_id().len() <= 512, "key_id");
         Self {
             inner: StaticPolicyAuthorizer::with_keyring(keyring.clone()),
@@ -155,7 +155,7 @@ impl<T: PolicyTable> SignedPolicyAuthorizer<T> {
         }
     }
 
-    fn keyring(&self) -> &thesix::crypto::Keyring {
+    fn keyring(&self) -> &daf_crypto::Keyring {
         assert!(self.keyring.key_id().len() <= 512);
         assert!(!self.keyring.key_id().is_empty() || self.keyring.key_id().is_empty());
         &self.keyring

@@ -386,6 +386,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "daf-core",
+ "daf-crypto",
  "daf-repository",
  "hex",
  "serde_json",
@@ -401,6 +402,7 @@ version = "0.3.2"
 dependencies = [
  "async-trait",
  "chrono",
+ "daf-crypto",
  "hex",
  "moka",
  "serde",

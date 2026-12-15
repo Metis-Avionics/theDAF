@@ -403,10 +403,10 @@ pub trait Authorizer: Send + Sync {
 pub enum DafCacheValue {
     /// `_daf_gen`.
     Generation(Generation),
-    /// ML-DSA-verified cache entry (`thesix::crypto::SignedEntry`).
-    Signed(thesix::crypto::SignedEntry),
-    /// ML-KEM-sealed sensitive payload (`thesix::crypto::SealedEntry`).
-    Sealed(thesix::crypto::SealedEntry),
+    /// ML-DSA-verified cache entry (`daf_crypto::SignedEntry`).
+    Signed(daf_crypto::SignedEntry),
+    /// ML-KEM-sealed sensitive payload (`daf_crypto::SealedEntry`).
+    Sealed(daf_crypto::SealedEntry),
     /// Unsigned, non-sensitive projection (JSON bytes). Used only when the
     /// application has no keyring; `Signed`/`Sealed` are the PQC paths.
     Plain(Vec<u8>),

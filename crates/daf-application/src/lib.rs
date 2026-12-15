@@ -17,7 +17,7 @@ pub struct DataAccess {
     cache: Arc<DafCache>,
     algorithms: HashMap<String, Arc<dyn Algorithm>>,
     authorizer: Option<Arc<dyn Authorizer>>,
-    keyring: Option<Arc<thesix::crypto::Keyring>>,
+    keyring: Option<Arc<daf_crypto::Keyring>>,
 }
 
 impl DataAccess {
@@ -40,7 +40,7 @@ impl DataAccess {
     /// [`DafCacheValue::Signed`] and verified before use. Without a keyring the
     /// legacy [`DafCacheValue::Plain`] path is used (unsigned, non-sensitive).
     #[must_use]
-    pub fn with_keyring(mut self, keyring: Arc<thesix::crypto::Keyring>) -> Self {
+    pub fn with_keyring(mut self, keyring: Arc<daf_crypto::Keyring>) -> Self {
         debug_assert!(keyring.key_id().len() <= 512, "key_id");
         self.keyring = Some(keyring);
         self
@@ -168,8 +168,7 @@ impl DataAccess {
                     .keyring
                     .as_ref()
                     .ok_or(DataAccessError::GenerationKeyError)?;
-                entry
-                    .verify(keyring)
+                daf_crypto::verify_entry(keyring, entry)
                     .map_err(|_| DataAccessError::GenerationKeyError)?;
                 if entry.key != key.as_bytes() {
                     return Err(DataAccessError::GenerationKeyError);
@@ -194,7 +193,7 @@ impl DataAccess {
                 let payload = serde_json::to_vec(&generation)
                     .map_err(|_| DataAccessError::GenerationKeyError)?;
                 let tenant = daf_core::cache_context().identity().tenant.clone();
-                let signed = thesix::crypto::SignedEntry::sign(
+                let signed = daf_crypto::sign_entry(
                     keyring,
                     payload,
                     key.as_bytes().to_vec(),
@@ -372,7 +371,7 @@ impl DataAccess {
         resource_id: &str,
         subject: &daf_core::generic::SignedSubject,
         data: Arc<JsonValue>,
-        keyring: &thesix::crypto::Keyring,
+        keyring: &daf_crypto::Keyring,
     ) -> Result<(), DataAccessError> {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
         // verify ML-DSA before any identity/tenant/role/admin use
@@ -448,7 +447,7 @@ impl DataAccess {
             Some(keyring) => {
                 let generation = current_generation.as_u64().unwrap_or(0);
                 let tenant = daf_core::cache_context().identity().tenant.clone();
-                let signed = thesix::crypto::SignedEntry::sign(
+                let signed = daf_crypto::sign_entry(
                     keyring,
                     payload,
                     key.as_bytes().to_vec(),
@@ -490,7 +489,7 @@ impl DataAccess {
                         "signed cache value requires a keyring",
                     ))
                 })?;
-                entry.verify(keyring).map_err(|_| {
+                daf_crypto::verify_entry(keyring, entry).map_err(|_| {
                     DataAccessError::Cache(daf_core::CacheError::new(
                         "ML-DSA cache verification failed",
                     ))
@@ -816,7 +815,7 @@ pub struct DataAccessFactory {
     cache: Arc<DafCache>,
     algorithms: Option<HashMap<String, Arc<dyn Algorithm>>>,
     authorizer: Option<Arc<dyn Authorizer>>,
-    keyring: Option<Arc<thesix::crypto::Keyring>>,
+    keyring: Option<Arc<daf_crypto::Keyring>>,
 }
 
 impl DataAccessFactory {
@@ -837,7 +836,7 @@ impl DataAccessFactory {
 
     /// Attach an explicit ML-DSA keyring used for cached projections.
     #[must_use]
-    pub fn with_keyring(mut self, keyring: Arc<thesix::crypto::Keyring>) -> Self {
+    pub fn with_keyring(mut self, keyring: Arc<daf_crypto::Keyring>) -> Self {
         debug_assert!(keyring.key_id().len() <= 512, "key_id");
         self.keyring = Some(keyring);
         self
