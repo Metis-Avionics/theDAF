@@ -69,6 +69,10 @@ pub enum TransportKind {
 
 impl fmt::Display for TransportKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_assert!(
+            matches!(self, TransportKind::Mtls | TransportKind::Plaintext),
+            "both transports render their honest label"
+        );
         match self {
             Self::Mtls => f.write_str("mtls"),
             Self::Plaintext => f.write_str("plaintext"),

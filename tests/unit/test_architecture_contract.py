@@ -151,3 +151,54 @@ class TestTlsPins:
         # AND in the CHANGELOG; stable_line=True means today's ledger is
         # empty-by-proof.
         assert tls["fips_deferral"], "the FIPS posture must be an owned decision"
+
+
+class TestWorkersClauses:
+    """The [workers] substrate contract: the ruling is machine-checked."""
+
+    def test_workers_clauses_are_bound(self) -> None:
+        clauses = {
+            b["clause"]
+            for b in contract().get("gates", {}).get("binding", [])
+        }
+        required = {
+            "workers.substrate_rule",
+            "workers.inbox_outbox",
+            "workers.body_at_rest",
+            "workers.topic_grammar",
+            "workers.deadline_field",
+            "workers.retry_backoff",
+            "workers.dead_letter",
+            "workers.breaker_ladder",
+            "workers.timeout_typed",
+            "workers.worker_trait",
+            "workers.generation_hook",
+            "workers.transport_tripwire",
+            "workers.unsealed_dispatch_compile_fail",
+            "workers.proptest",
+            "workers.loom_pool_model",
+            "workers.soak",
+        }
+        missing = required - clauses
+        assert not missing, f"unbound worker-substrate clauses: {sorted(missing)}"
+
+    def test_workers_semantics_are_pinned_loud(self) -> None:
+        workers = contract()["workers"]
+        assert workers["crate_owner"].startswith("daf-messaging"), (
+            "the worker substrate is owned by daf-messaging, not a new queue"
+        )
+        # The ruling verbatim: daf-messaging where Node workers ran — every
+        # Node domain maps onto a topic lane, none onto a bespoke queue.
+        for lane in ("schedule.", "flow.", "mail.send", "export."):
+            assert lane in workers["substrate_rule"], (
+                f"the substrate rule must map {lane!r}"
+            )
+        # The Inbox/Outbox spec verbatim: at-least-once + idempotent consume
+        # keyed (producer, job_id).
+        assert "at-least-once" in workers["inbox_outbox"]
+        assert "(producer, job_id)" in workers["inbox_outbox"]
+        # The body at rest is SEALED — the Inbox guarantee ties to the fabric.
+        assert "sealed" in workers["body_at_rest"]
+        assert workers["version"] == workspace()["workspace"]["package"]["version"], (
+            "the [workers] contract version drifted from the shipped version"
+        )

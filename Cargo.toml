@@ -15,7 +15,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Metis-Avionics/theDAF"
@@ -36,13 +36,13 @@ sha2 = "0.10"
 hex = "0.4"
 # Cache-generation authority: DAF's `Generation` wraps thesix's present-only
 # counter instead of declaring a second authority for one concept. Exact pin —
-# the wrapper's semantics follow the pinned upstream, not a range. 0.6.0 adds
+# the wrapper's semantics follow the pinned upstream, not a range. 0.6.0 added
 # the native post-quantum surface (`thesix::crypto`, `pqc` default-on) and the
-# generation-bump/invalidate API used by the native cache rewrite; the base
-# surface (`Generation`, default = no redis/sled/oxigraph features) is unchanged
-# for the wrapper: daf-core re-verified at the site. A published build pins
-# `=0.6.0`; the local sibling path keeps the two side-by-side during upgrade.
-thesix = { path = "../theSix", version = "=0.6.0", default-features = false, features = ["pqc"] }
+# generation-bump/invalidate API; 0.6.1 adds the generation/continuity
+# contract on the same base surface (default = no redis/sled/oxigraph
+# features) — unchanged for the wrapper, re-verified at the site. A published
+# build pins `=0.6.1`; the local sibling path keeps the two side-by-side.
+thesix = { path = "../theSix", version = "=0.6.1", default-features = false, features = ["pqc"] }
 # Agentic runtime: rig 0.48 release candidate, exact pin per the
 # crypto/framework rule — the wrapper's semantics follow the pinned upstream,
 # not a range. Verified against crates.io on 2026-12-15: 0.48.0-rc.2 is the
@@ -95,14 +95,14 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 # declaration to the registry (the path half is dev-only). Dependency order:
 # daf-crypto is the leaf below daf-core, daf-six the façade above it;
 # daf-agents sits at the top.
-daf-crypto = { path = "crates/daf-crypto", version = "0.3.2" }
-daf-core = { path = "crates/daf-core", version = "0.3.2" }
-daf-six = { path = "crates/daf-six", version = "0.3.2" }
-daf-repository = { path = "crates/daf-repository", version = "0.3.2" }
-daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.2" }
-daf-runtime = { path = "crates/daf-runtime", version = "0.3.2" }
-daf-messaging = { path = "crates/daf-messaging", version = "0.3.2" }
-daf-application = { path = "crates/daf-application", version = "0.3.2" }
-daf-http = { path = "crates/daf-http", version = "0.3.2" }
-daf-ffi = { path = "crates/daf-ffi", version = "0.3.2" }
+daf-crypto = { path = "crates/daf-crypto", version = "0.3.3" }
+daf-core = { path = "crates/daf-core", version = "0.3.3" }
+daf-six = { path = "crates/daf-six", version = "0.3.3" }
+daf-repository = { path = "crates/daf-repository", version = "0.3.3" }
+daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.3" }
+daf-runtime = { path = "crates/daf-runtime", version = "0.3.3" }
+daf-messaging = { path = "crates/daf-messaging", version = "0.3.3" }
+daf-application = { path = "crates/daf-application", version = "0.3.3" }
+daf-http = { path = "crates/daf-http", version = "0.3.3" }
+daf-ffi = { path = "crates/daf-ffi", version = "0.3.3" }
 daf-agents = { path = "crates/daf-agents", version = "0.1.0" }

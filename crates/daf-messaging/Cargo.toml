@@ -10,6 +10,27 @@ keywords = ["data-access", "messaging", "events"]
 [dependencies]
 daf-crypto.workspace = true
 thiserror = "2"
+# Object-safe async `Worker` trait (boxed futures); already a workspace pin.
+async-trait.workspace = true
+# The worker substrate's runner layer only: rt (spawn) + time (per-attempt
+# timeout, tick sleep). No default features, no net — the policy (concurrency,
+# backoff, breaker) is daf-messaging's, never ambient.
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+# The worker-pool state machine is scheduling-sensitive (claims, permits,
+# breaker rungs): the loom MODEL rides this optional dep behind the `loom`
+# feature — `cargo test -p daf-messaging --features loom loom_model`.
+loom = { version = "0.7", optional = true }
 
 [dev-dependencies]
 thesix.workspace = true
+# Testing discipline (program mandate): proptest at the envelope codec
+# boundary (arbitrary payloads → seal → open; tamper → typed rejection).
+proptest.workspace = true
+# Runner/soak test plumbing: macros for #[tokio::test], multi-thread flavor
+# for the flag-gated worker storm.
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+
+[features]
+# Loom model of the worker-pool state machine (off by default; CI does not
+# pay the exploration — the gate is an explicit --features loom run).
+loom = ["dep:loom"]

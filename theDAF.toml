@@ -15,7 +15,7 @@
 
 [spec]
 name = "theDAF"
-version = "0.3.2"
+version = "0.3.3"
 kind = "data-access-facade"
 status = "architectural-revision"
 
@@ -95,13 +95,13 @@ shake = false
 clear = false
 
 [cache.generation]
-# The counter authority is `thesix::Generation` (pinned =0.6.0): DAF wraps it
+# The counter authority is `thesix::Generation` (pinned =0.6.1): DAF wraps it
 # as `Missing | Valid(thesix::Generation)` rather than declaring a second u64
 # counter for the same concept. `Missing` is DAF's addition — thesix encodes
 # absence in its EntryState, which a u64 counter cannot. Wrap, do not fork:
 # a second authority for one concept is how the two drift.
 counter_authority = "thesix::Generation"
-counter_pin = "=0.6.0"
+counter_pin = "=0.6.1"
 daf_adds_absence_variant = true
 serde_wire_is_legacy_stable = true
 # advance(): Missing -> Valid(1); Valid(n) -> Valid(n+1) with an overflow
@@ -174,9 +174,9 @@ proof = "crates/daf-core/src/lib.rs: QueryError/DataAccessError are #[derive(Err
 # ---------------------------------------------------------------------------
 
 [thesix]
-version = "0.6.0"
-counter_pin = "=0.6.0"
-source = "side-by-side `Metis-Avionics/theSix` sibling (path `../theSix`; release pin `=0.6.0`)"
+version = "0.6.1"
+counter_pin = "=0.6.1"
+source = "side-by-side `Metis-Avionics/theSix` sibling (path `../theSix`; release pin `=0.6.1`)"
 pqc = true
 
 [pqc]
@@ -210,7 +210,7 @@ p = "thesix::StrictPolicy"
 
 [crypto]
 crate = "daf-crypto"
-version = "0.3.2"
+version = "0.3.3"
 single_surface = true
 c_abi_marshalling_only_in_daf_ffi = true
 messaging_canonicalization = "daf_crypto::sealed_canonical_bytes"
@@ -251,7 +251,7 @@ proof = "crates/daf-crypto/tests/envelope.rs: sealed_record_json_codec_round_tri
 
 [daf_six]
 crate = "daf-six"
-version = "0.3.2"
+version = "0.3.3"
 reexport_only_no_moves = true
 surface = "Generation | DafCache | DafCacheValue | cache_context | native_cache | DafCacheExt | MokaCache | CacheError+From<thesix::CacheError>"
 consumer = "mitred-graph (optional path dep behind the daf-six feature)"
@@ -304,7 +304,7 @@ proof = "crates/daf-agents/tests/agents.rs: noop_tool_runs_through_the_builder r
 
 [tls]
 crate_owner = "daf-http (profiles, termination) | daf-crypto (certificate material, InternalCa) | daf-messaging (fabric seam)"
-version = "0.3.2"
+version = "0.3.3"
 # Exact pins — the TLS semantics live entirely in the pinned upstream. All on
 # the STABLE line: rustls 0.24 is still 0.24.0-dev.3 and is deliberately not
 # taken (the semantics the profiles need — hybrid X25519MLKEM768 kx,
@@ -393,3 +393,103 @@ proof = "crates/daf-http/tests/tls.rs: soak_handshake_storm_bounded_and_flag_gat
 [[gates.binding]]
 clause = "tls.loom_gate"
 proof = "crates/daf-messaging/src/transport.rs: loom_decision (module-doc compile gate — the seam is a straight-line blocking connect→handshake→channel with no shared mutable scheduling surface)"
+
+# ---------------------------------------------------------------------------
+# Worker substrate — daf-messaging as the job queue where Node workers ran
+# (0.3.3): the Directus Node app's background-worker domains (schedules,
+# flows, mailer, export/bulk) land in daf-messaging's `worker` module, not in
+# new bespoke queues.
+# ---------------------------------------------------------------------------
+
+[workers]
+crate_owner = "daf-messaging::worker"
+version = "0.3.3"
+# The platform ruling, held as a contract clause: daf-messaging is the job
+# substrate wherever the Node app would ALSO have run background workers.
+substrate_rule = "api/src/schedules → schedule.<name> | flows.ts async ops → flow.<operation> | mailer queue → mail.send | export/bulk → export.<shard>"
+node_schedule_map = "metrics, oauth-cleanup, project, retention, telemetry, tus (api/src/schedules; one schedule.<name> lane per surface)"
+flow_map = "flows.ts fires async operations on a PQueue; the port dispatches flow.<operation> envelopes to topic workers (same at-least-once ladder)"
+mail_map = "mailer enqueue → mail.send; the envelope body (mail render request) stays sealed at rest"
+export_map = "export/bulk fan-out = one export.<shard> envelope per shard; fan-in = each shard's ack (complete) + the generation hook — no bespoke fan-in queue"
+inbox_outbox = "at-least-once delivery with idempotent consume keyed (producer, job_id) — the DedupeKey derived from the envelope meta (JobMeta::dedupe_key), one authority"
+body_at_rest = "sealed: the queue stores JobEnvelope with a daf-crypto SealedEntry body (ML-KEM→AEAD); the routing meta is chained INTO the seal (JobMeta::chain_bytes, attempts-free); open only at claim with the node keyring; drain residue is sealed"
+deadline_field = "JobDeadline unix-seconds validated NOW (nonzero shape, inclusive is_past); NIS2/CER horizons for report-type jobs arrive later as consumer policy on the same field"
+retry = "transient/timed-out failures retry with bounded exponential backoff (base·2^(attempt-1) capped at backoff_max), attempt budget max_attempts then dead-letter"
+dead_letter = "terminal/deadline-passed/attempts-exhausted → worker.dead-letter (reserved lane) with the SEALED payload preserved verbatim + loud WorkerEvent::JobDeadLettered; retention is bounded (oldest yields loudly)"
+breaker = "per-worker rung ladder: threshold-consecutive transient failures → open (no claims) → probe window → half-open ONE probe → success recovers loudly / failure falls back open; payload faults never feed the ladder"
+timeout_typed = "the runner applies job_timeout_millis per attempt; a timeout is JobFailure::TimedOut (transient semantics) and re-enters the same bounded ladder"
+worker_trait = "async object-safe Worker: name() + topics() + handle(&SealedJob, &WorkerCx); registry grammar-checks names/topics and rejects duplicate/reserved topics at BUILD time"
+pool_policy = "policy-sized config, NO Default: max_concurrent_jobs, max_queue_depth, backoff, breaker thresholds, retention budgets are operator decisions — validate() fails them closed"
+generation_hook = "GenerationHook trait (dispatch → consume → ack → hook); the ack fires it exactly once; a panicking hook cannot lose the ack (loud event); NoopGenerations default keeps theSix optional — the directus-rs adapter bumps generations through theSix's bump_generation"
+transport_tripwire = "WorkerTransport::Fabric(fabric profile) binds every dispatched envelope's identity (sealed key_id + version) to the profile — mismatch is a typed reject; a fabric-configured pool NEVER reports a plaintext lane; the local lane is always the NAMED decision (NamedPlaintextLocal), never assumed"
+loom_pool_model = "compile-level run + feature-gated model: the scheduling-sensitive core (claims, permits, dedupe, breaker rungs) is driven under every interleaving — `cargo test -p daf-messaging --features loom loom_model`; invariants: bounded concurrency permits, dedupe keys always queued-or-in-flight, one resolution per claim, dead-letter bounds, no invented rungs"
+proptest = "envelope codec battery: arbitrary payloads → seal → canonical bytes → open round-trip; ANY single-byte flip decodes as typed rejection (integrity trailer + meta chain + AEAD open)"
+soak = "DAF_WORKERS_SOAK=1 flag-gated bounded worker storm through the tokio runner (96 jobs, 4 permits; every job accounted completed + dead-lettered + pending-returned); default off"
+
+[[gates.binding]]
+clause = "workers.substrate_rule"
+proof = "crates/daf-messaging/tests/worker_topics.rs: node_schedule_surfaces_map_to_schedule_lanes"
+
+[[gates.binding]]
+clause = "workers.substrate_rule"
+proof = "crates/daf-messaging/tests/worker_pool.rs: the_reserved_dead_letter_lane_is_never_a_producer_lane + a_job_without_a_topic_worker_is_a_typed_dispatch_reject"
+
+[[gates.binding]]
+clause = "workers.inbox_outbox"
+proof = "crates/daf-messaging/tests/worker_pool.rs: dispatch_enqueues_exactly_once_and_suppresses_the_live_replay + dispatch_consume_ack_fires_the_generation_hook_exactly_once"
+
+[[gates.binding]]
+clause = "workers.body_at_rest"
+proof = "crates/daf-messaging/tests/worker_envelope.rs: the_job_body_is_sealed_at_rest_and_opens_only_with_the_node_keys + tampered_routing_meta_breaks_the_meta_chain_not_the_parse + tampered_body_is_a_typed_reject + the_chain_is_attempts_free_so_retries_do_not_break_the_seal"
+
+[[gates.binding]]
+clause = "workers.topic_grammar"
+proof = "crates/daf-messaging/tests/worker_topics.rs: topic_grammar_rejects_every_wrong_shape_typed + topic_parse_is_the_exact_inverse_of_display + typed_topics_render_the_canonical_wire_string + topic_domains_are_strictly_enumerated"
+
+[[gates.binding]]
+clause = "workers.deadline_field"
+proof = "crates/daf-messaging/tests/worker_envelope.rs: deadline_field_is_validated_now + crates/daf-messaging/tests/worker_pool.rs: the_deadline_field_gates_dispatch_claim_and_failure"
+
+[[gates.binding]]
+clause = "workers.retry_backoff"
+proof = "crates/daf-messaging/tests/worker_pool.rs: transient_failures_retry_with_bounded_backoff_then_dead_letter"
+
+[[gates.binding]]
+clause = "workers.dead_letter"
+proof = "crates/daf-messaging/tests/worker_pool.rs: terminal_failures_dead_letter_immediately_without_breaker_feed + transient_failures_retry_with_bounded_backoff_then_dead_letter + graceful_drain_returns_the_sealed_remainder_and_closes_dispatch"
+
+[[gates.binding]]
+clause = "workers.breaker_ladder"
+proof = "crates/daf-messaging/tests/worker_pool.rs: the_breaker_ladder_opens_probes_and_recovers_loudly + a_failing_probe_falls_back_to_open"
+
+[[gates.binding]]
+clause = "workers.timeout_typed"
+proof = "crates/daf-messaging/tests/worker_runner.rs: the_runner_runs_the_ladder_and_drains_gracefully"
+
+[[gates.binding]]
+clause = "workers.worker_trait"
+proof = "crates/daf-messaging/tests/worker_pool.rs: registry_misconfiguration_fails_at_build_time_never_at_dispatch + the_pool_refuses_an_incomplete_policy_loudly"
+
+[[gates.binding]]
+clause = "workers.generation_hook"
+proof = "crates/daf-messaging/tests/worker_pool.rs: dispatch_consume_ack_fires_the_generation_hook_exactly_once + a_panicking_generation_hook_cannot_lose_the_ack"
+
+[[gates.binding]]
+clause = "workers.transport_tripwire"
+proof = "crates/daf-messaging/tests/worker_transport.rs: a_configured_fabric_profile_binds_the_mtls_lane_and_never_a_plaintext_one + a_foreign_keyring_cannot_ride_a_configured_fabric + the_named_plaintext_lane_reports_itself_honestly"
+
+[[gates.binding]]
+clause = "workers.unsealed_dispatch_compile_fail"
+proof = "crates/daf-messaging/src/worker/pool.rs: compile_fail doctest on WorkerPool::dispatch (unsealed dispatch does not type-check)"
+
+[[gates.binding]]
+clause = "workers.proptest"
+proof = "crates/daf-messaging/tests/worker_envelope.rs: arbitrary_payloads_seal_open_round_trip + tampering_any_byte_of_the_codec_rejects_loud"
+
+[[gates.binding]]
+clause = "workers.loom_pool_model"
+proof = "crates/daf-messaging/src/worker/loom_model.rs: pool_state_machine_preserves_invariants_under_every_interleaving"
+
+[[gates.binding]]
+clause = "workers.soak"
+proof = "crates/daf-messaging/tests/worker_runner.rs: soak_worker_storm_bounded_and_flag_gated"

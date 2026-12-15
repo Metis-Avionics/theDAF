@@ -8,7 +8,7 @@ repository.workspace = true
 keywords = ["data-access", "repository", "storage"]
 
 [dependencies]
-daf-core = { path = "../daf-core", version = "0.3.2" }
+daf-core = { path = "../daf-core", version = "0.3.3" }
 async-trait.workspace = true
 tokio.workspace = true
 serde.workspace = true

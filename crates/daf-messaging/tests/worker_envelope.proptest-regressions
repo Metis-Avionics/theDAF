@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 851d9d2c57ceb6e175b94a0ec869687f8d430fbcaa216b038aa565d7d4a676b2 # shrinks to m = JobMeta { topic: Schedule(TopicName { text: "a" }), producer: IdentField { text: "A" }, job_id: IdentField { text: "a" }, attempts: 0, created_unix_seconds: 1700000000, deadline: Some(JobDeadline { unix_seconds: 1700003600 }) }, body = [0], tamper_index = 0, tamper_bit = 0
+cc 4ac6d12662e95b61cc9181dba29b5ed0a5647a5df8ca7d504e20a03f0874cf48 # shrinks to m = JobMeta { topic: Schedule(TopicName { text: "0" }), producer: IdentField { text: "A" }, job_id: IdentField { text: "a" }, attempts: 0, created_unix_seconds: 1700000000, deadline: Some(JobDeadline { unix_seconds: 1700003600 }) }, body = []

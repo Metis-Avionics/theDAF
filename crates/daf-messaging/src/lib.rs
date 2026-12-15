@@ -1,4 +1,5 @@
 #![allow(clippy::assertions_on_constants)]
+#![forbid(unsafe_code)]
 //! `daf-messaging` — secure messaging via `daf_crypto` (the canonicalized
 //! `thesix::crypto` envelope).
 //!
@@ -15,11 +16,14 @@
 use daf_crypto::{Keyring, PqcError, SealedEntry, sealed_canonical_bytes};
 
 pub mod transport;
+pub mod worker;
 
 pub use transport::{
     EnvelopeIdentity, FabricChannel, FabricConnector, FabricProfile, FabricTransportError,
     PlaintextConnector, TransportIdentity, TransportKind,
 };
+
+pub use worker::JobTopic;
 
 /// Errors.
 #[derive(Debug, thiserror::Error)]
