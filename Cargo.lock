@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "thesix"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "aes-gcm",
  "async-trait",
