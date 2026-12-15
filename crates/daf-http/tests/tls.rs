@@ -508,9 +508,7 @@ async fn edge_termination_serves_the_axum_router_with_hsts_on_the_wire() {
 
     // Client: trust the edge cert, TLS 1.3 only, IP SAN, no client auth.
     let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(cert.der().clone())
-        .expect("edge root");
+    roots.add(cert.der().clone()).expect("edge root");
     let ccfg = rustls::ClientConfig::builder_with_provider(
         rustls::crypto::aws_lc_rs::default_provider().into(),
     )
@@ -521,8 +519,7 @@ async fn edge_termination_serves_the_axum_router_with_hsts_on_the_wire() {
     let connector = tokio_rustls::TlsConnector::from(Arc::new(ccfg));
 
     let tcp = tokio::net::TcpStream::connect(addr).await.expect("connect");
-    let server_name =
-        ServerName::from(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let server_name = ServerName::from(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
     let mut tls = connector
         .connect(server_name, tcp)
         .await
