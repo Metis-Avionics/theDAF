@@ -51,7 +51,7 @@ hex = "0.4"
 # Pin tracks the live coordinator sibling: 0.6.1 (additive seal feature over
 # 0.6.0, docs-only after) — bumped from =0.6.0 by the mitred ONTOLOGY-INGEST
 # agent 2026-12-15 when the sibling's 0.6.0 pin broke the shared resolve.
-thesix = { path = "/home/mint/theSix", version = "=0.6.1", default-features = false, features = ["pqc"] }
+thesix = { path = "/home/mint/theSix", version = "=0.6.2", default-features = false, features = ["pqc"] }
 # Agentic runtime: rig 0.48 release candidate, exact pin per the
 # crypto/framework rule — the wrapper's semantics follow the pinned upstream,
 # not a range. Verified against crates.io on 2026-12-15: 0.48.0-rc.2 is the
