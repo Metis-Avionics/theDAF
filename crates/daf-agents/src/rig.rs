@@ -1,0 +1,87 @@
+//! The rig bridge — a DAF [`Tool`] as rig's `rig_core::tool::Tool`.
+//!
+//! The adapter deliberately grants rig nothing but the tool call: rig's
+//! dispatch `ToolContext` is ignored (no host capabilities reach tools), and
+//! the wrapped [`ToolAccess`] is exactly the surface the DAF agent would
+//! supply. rig 0.48 names tools with a `const NAME`, which an object-safe
+//! trait cannot carry — hence [`RigToolName`] implemented alongside
+//! [`crate::Tool`] on each concrete tool.
+
+use daf_core::generic::Subject;
+use rig_core::tool::ToolContext;
+
+use crate::access::{AccessSource, ToolAccess};
+use crate::tool::Tool as DafTool;
+
+/// The rig-facing registration name for a tool.
+///
+/// `rig_core::tool::Tool::NAME` is an associated const, and consts are barred
+/// from object-safe traits — so the DAF [`crate::Tool`] keeps its runtime
+/// `name()` and concrete tools pin this const instead.
+pub trait RigToolName {
+    /// Equal to `Self: DafTool::name()` by convention; the rig dispatch sees
+    /// exactly this.
+    const NAME: &'static str;
+}
+
+// The reference tool is rig-usable out of the box.
+impl RigToolName for crate::tool::NoopTool {
+    const NAME: &'static str = "noop";
+}
+
+/// Adapter wrapping one DAF tool for rig's tool machinery.
+pub struct RigTool<T> {
+    tool: T,
+    access: AccessSource,
+    subject: Subject,
+}
+
+impl<T> RigTool<T>
+where
+    T: DafTool + RigToolName,
+{
+    /// Wrap `tool`, wiring `access` as its only data surface and `subject` as
+    /// the verified caller for every dispatch.
+    #[must_use]
+    pub fn new(tool: T, access: AccessSource, subject: Subject) -> Self {
+        Self {
+            tool,
+            access,
+            subject,
+        }
+    }
+}
+
+impl<T> rig_core::tool::Tool for RigTool<T>
+where
+    T: DafTool + RigToolName,
+{
+    const NAME: &'static str = T::NAME;
+    /// Tools take free-form JSON arguments; the DAF tool validates its own
+    /// input (`ToolError::Invalid` for anything it refuses).
+    type Args = serde_json::Value;
+    type Output = serde_json::Value;
+    type Error = crate::tool::ToolError;
+
+    fn description(&self) -> String {
+        self.tool.description().to_string()
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "object",
+            "additionalProperties": true,
+        })
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        // No host capabilities cross: the context is dropped and the tool gets
+        // the same data-access-only surface a DAF agent run would supply.
+        let access = ToolAccess::new(self.access.clone());
+        self.tool.call(&args, &access, &self.subject).await
+    }
+}

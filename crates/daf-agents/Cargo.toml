@@ -1,0 +1,20 @@
+[package]
+name = "daf-agents"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Agentic tool layer over the DAF data-access contract, on rig"
+repository.workspace = true
+keywords = ["agents", "llm", "tools"]
+
+[dependencies]
+daf-core.workspace = true
+daf-application.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+rig-core.workspace = true
+
+[dev-dependencies]
+daf-repository.workspace = true
+tokio.workspace = true
