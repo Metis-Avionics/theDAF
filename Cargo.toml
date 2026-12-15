@@ -52,7 +52,7 @@ hex = "0.4"
 # contract on the same base surface (default = no redis/sled/oxigraph
 # features) — unchanged for the wrapper, re-verified at the site. A published
 # build pins `=0.6.1`; the local sibling path keeps the two side-by-side.
-thesix = { path = "../theSix", version = "=0.6.1", default-features = false, features = ["pqc"] }
+thesix = { path = "../theSix", version = "=0.6.2", default-features = false, features = ["pqc"] }
 # Agentic runtime: rig 0.48 release candidate, exact pin per the
 # crypto/framework rule — the wrapper's semantics follow the pinned upstream,
 # not a range. Verified against crates.io on 2026-12-15: 0.48.0-rc.2 is the
