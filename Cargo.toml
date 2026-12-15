@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/daf-core",
+    "crates/daf-crypto",
     "crates/daf-application",
     "crates/daf-repository",
     "crates/daf-algorithms",
@@ -40,3 +41,24 @@ hex = "0.4"
 # for the wrapper: daf-core re-verified at the site. A published build pins
 # `=0.6.0`; the local sibling path keeps the two side-by-side during upgrade.
 thesix = { path = "../theSix", version = "=0.6.0", default-features = false, features = ["pqc"] }
+# Agentic runtime: rig 0.48 release candidate, exact pin per the
+# crypto/framework rule — the wrapper's semantics follow the pinned upstream,
+# not a range. Verified against crates.io on 2026-12-15: 0.48.0-rc.2 is the
+# newest published version (MSRV 1.97.1 < toolchain 1.99.0; edition 2024).
+# Its default features carry a reqwest/rustls transport; daf-agents takes the
+# tool contract only, so defaults are off.
+rig-core = { version = "=0.48.0-rc.2", default-features = false }
+# Internal crates — path + version pairing keeps a manifest's declared
+# version an exact match on the local sibling; `cargo publish` swaps the same
+# declaration to the registry (the path half is dev-only). Dependency order:
+# daf-crypto is the leaf below daf-core, daf-six the façade above it;
+# daf-agents sits at the top.
+daf-crypto = { path = "crates/daf-crypto", version = "0.3.2" }
+daf-core = { path = "crates/daf-core", version = "0.3.2" }
+daf-repository = { path = "crates/daf-repository", version = "0.3.2" }
+daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.2" }
+daf-runtime = { path = "crates/daf-runtime", version = "0.3.2" }
+daf-messaging = { path = "crates/daf-messaging", version = "0.3.2" }
+daf-application = { path = "crates/daf-application", version = "0.3.2" }
+daf-http = { path = "crates/daf-http", version = "0.3.2" }
+daf-ffi = { path = "crates/daf-ffi", version = "0.3.2" }

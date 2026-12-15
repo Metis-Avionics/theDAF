@@ -1,0 +1,164 @@
+//! `daf-crypto` behavioral spec: the canonical-bytes contract, the keyring
+//! handle envelope, and the JSON codec. Byte-identical is the point — the
+//! moved logic must produce the moved bytes.
+
+use daf_crypto::{
+    DafKeyring, Keyring, KeyringGenerateError, MlKemSuite, PqcError, SealedEntry,
+    sealed_canonical_bytes, sealed_from_json, sealed_to_json, sign_entry, sign_sealed,
+    verify_entry, verify_sealed,
+};
+
+fn handcrafted_entry() -> SealedEntry {
+    SealedEntry {
+        kem_suite: "MlKem1024".to_string(),
+        key_id: "kid".to_string(),
+        version: 7,
+        kem_ciphertext: vec![0x01, 0x02],
+        aead_nonce: vec![0x00; 12],
+        aead_ciphertext: vec![0x03],
+        tenant: "daf".to_string(),
+        key: vec![],
+        generation: 0,
+    }
+}
+
+#[test]
+fn sealed_canonical_bytes_are_the_documented_concatenation() {
+    let sealed = handcrafted_entry();
+    assert_eq!(
+        sealed_canonical_bytes(&sealed),
+        [
+            &[0x01u8, 0x02][..],
+            &[0x03][..],
+            b"kid".as_slice(),
+            &7u32.to_be_bytes()[..],
+        ]
+        .concat()
+    );
+    // No length prefixes, no separators — the `key_id` runs in raw.
+    assert_eq!(sealed_canonical_bytes(&sealed).len(), 2 + 1 + 3 + 4);
+}
+
+#[test]
+fn canonical_bytes_sign_exactly_kem_ct_aead_ct_key_id_version() {
+    let mut first = handcrafted_entry();
+    let mut second = first.clone();
+    // Fields outside the concatenation must not move the canonical bytes.
+    first.tenant = "other".to_string();
+    second.generation = 99;
+    first.aead_nonce = vec![0xff; 12];
+    assert_eq!(
+        sealed_canonical_bytes(&first),
+        sealed_canonical_bytes(&second)
+    );
+    // A change to any signed segment must move them.
+    second.version = 8;
+    assert_ne!(sealed_canonical_bytes(&first), sealed_canonical_bytes(&second));
+}
+
+#[test]
+fn keyring_round_trips_sign_verify_and_the_sealed_envelope() {
+    let keyring = DafKeyring::generate("crypto-test").unwrap();
+    assert_eq!(keyring.key_id(), "crypto-test");
+    assert!(keyring.version() >= 1);
+    // The C-boundary identity slot is NUL-terminated and owned by the handle.
+    assert_eq!(keyring.key_id_c().to_bytes(), b"crypto-test");
+
+    let msg = b"hello envelope";
+    let signature = keyring.sign(msg).unwrap();
+    keyring.verify(msg, &signature).unwrap();
+
+    // Tampering is rejected.
+    let mut tampered = signature.clone();
+    tampered[0] ^= 0xff;
+    assert!(matches!(keyring.verify(msg, &tampered), Err(PqcError::Verify)));
+    assert!(matches!(keyring.verify(b"other message", &signature), Err(PqcError::Verify)));
+
+    // Sign/verify over the canonical sealed bytes.
+    let sealed = keyring.seal_self(msg).unwrap();
+    let sealed_signature = keyring.sign_sealed(&sealed).unwrap();
+    keyring.verify_sealed(&sealed, "crypto-test", &sealed_signature).unwrap();
+    let mut sealed_tampered = sealed_signature.clone();
+    sealed_tampered[0] ^= 0xff;
+    assert!(matches!(
+        keyring.verify_sealed(&sealed, "crypto-test", &sealed_tampered),
+        Err(PqcError::Verify)
+    ));
+    assert!(matches!(
+        keyring.verify_sealed(&sealed, "other-key", &sealed_signature),
+        Err(PqcError::UnknownKey)
+    ));
+
+    // seal_self / open_self round trip; opening refuses a tampered envelope.
+    assert_eq!(keyring.open_self(&sealed).unwrap(), msg.to_vec());
+    let mut broken = sealed.clone();
+    broken.aead_ciphertext[0] ^= 0xff;
+    assert!(matches!(keyring.open_self(&broken), Err(PqcError::Aead)));
+}
+
+#[test]
+fn envelope_free_functions_match_the_handle_methods() {
+    // The free functions run over the pinned `thesix` keyring; the handle
+    // methods wrap the same canonicalization. Both must behave identically.
+    let keyring = Keyring::generate("free-fn-test").unwrap();
+    let sealed = keyring.seal_self(b"free").unwrap();
+
+    let signature = sign_sealed(&keyring, &sealed).unwrap();
+    verify_sealed(&keyring, &sealed, "free-fn-test", &signature).unwrap();
+    // Tampering fails closed with the canonical bytes mismatch.
+    let mut broken = sealed.clone();
+    broken.aead_ciphertext[0] ^= 0xff;
+    assert!(matches!(verify_sealed(&keyring, &broken, "free-fn-test", &signature), Err(PqcError::Verify)));
+    assert!(matches!(verify_sealed(&keyring, &sealed, "unknown", &signature), Err(PqcError::UnknownKey)));
+}
+
+#[test]
+fn seal_to_recipient_ek_opens_only_with_the_recipient_keyring() {
+    let sender = DafKeyring::generate("crypto-sender").unwrap();
+    let recipient = DafKeyring::generate("crypto-recipient").unwrap();
+    let ek = recipient.kem_encapsulation_key_bytes().to_vec();
+
+    let sealed = sender
+        .seal_to(b"for recipient only", &ek, MlKemSuite::MlKem1024)
+        .unwrap();
+    // The entry labels the sender by convention.
+    assert_eq!(sealed.key_id, "crypto-sender");
+    assert_eq!(sealed.version, sender.version());
+    // The recipient opens it; the sender cannot.
+    assert_eq!(recipient.open_self(&sealed).unwrap(), b"for recipient only".to_vec());
+    assert!(matches!(sender.open_self(&sealed), Err(PqcError::Aead | PqcError::InvalidKey)));
+}
+
+#[test]
+fn generate_refuses_an_interior_nul_key_id() {
+    assert!(matches!(
+        DafKeyring::generate("crypto\0test"),
+        Err(KeyringGenerateError::InteriorNul)
+    ));
+}
+
+#[test]
+fn sealed_record_json_codec_round_trips() {
+    let keyring = DafKeyring::generate("codec-test").unwrap();
+    let sealed = keyring.seal_self(b"codec").unwrap();
+    let bytes = sealed_to_json(&sealed).unwrap();
+    let decoded: SealedEntry = sealed_from_json(&bytes).unwrap();
+    assert_eq!(decoded, sealed);
+    // Not-JSON input fails closed, never panics.
+    assert!(sealed_from_json(b"{\"nope\": 1}").is_err());
+}
+
+#[test]
+fn sign_entry_then_verify_entry_round_trips_and_fails_closed() {
+    let keyring = Keyring::generate("entry-test").unwrap();
+    let entry =
+        sign_entry(&keyring, b"payload".to_vec(), b"key".to_vec(), 3, "tenant".to_string())
+            .unwrap();
+    assert_eq!(entry.generation, 3);
+    assert_eq!(entry.tenant, "tenant");
+    verify_entry(&keyring, &entry).unwrap();
+    // A tampered payload is rejected before any use — fail closed.
+    let mut tampered = entry.clone();
+    tampered.payload[0] ^= 0xff;
+    assert!(verify_entry(&keyring, &tampered).is_err());
+}

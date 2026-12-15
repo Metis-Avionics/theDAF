@@ -18,8 +18,9 @@ use daf_core::{
 use daf_repository::MemoryRepository;
 
 mod pqc;
-/// PQC native in `thesix`: re-export `thesix::crypto`. C ABI `daf_ml_kem_*`/`daf_ml_dsa_*`.
-pub use thesix::crypto;
+/// PQC surface: re-export `daf_crypto::crypto` — the single
+/// `thesix::crypto` routing. C ABI `daf_ml_kem_*`/`daf_ml_dsa_*`, below.
+pub use daf_crypto::crypto;
 
 thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
@@ -58,7 +59,7 @@ pub enum DafErrorCode {
     AuthorizationFailed = 3,
     ValidationFailed = 4,
     InternalError = 5,
-    /// PQC / `thesix::crypto` error (ML-KEM/ML-DSA `PqcError`, AEAD, key, verify). No panic across FFI; `catch_panic`.
+    /// PQC / `daf_crypto` (the `thesix::crypto` authority) error (ML-KEM/ML-DSA `PqcError`, AEAD, key, verify). No panic across FFI; `catch_panic`.
     Crypto = 6,
 }
 

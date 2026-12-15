@@ -29,8 +29,13 @@ MAX_ATTEMPTS=20
 # `thesix =0.6.0` is the generation authority and the native PQC/cache
 # backend; publish it first (it lives in the sibling `../theSix` repo, not
 # this workspace). `daf-cache` is retired — the ladder is `thesix::CacheManager`.
+# `daf-crypto` precedes daf-core: daf-core 0.3.2 routes its SignedSubject /
+# cache signing through it. `daf-six` follows daf-core (pure façade over it);
+# `daf-agents` sits at the top of the graph and publishes last.
 CRATES=(
+  daf-crypto
   daf-core
+  daf-six
   daf-runtime
   daf-repository
   daf-algorithms
@@ -38,6 +43,7 @@ CRATES=(
   daf-application
   daf-http
   daf-ffi
+  daf-agents
 )
 
 log() {

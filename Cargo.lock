@@ -413,16 +413,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "daf-crypto"
+version = "0.3.2"
+dependencies = [
+ "serde_json",
+ "thesix",
+ "thiserror",
+]
+
+[[package]]
 name = "daf-ffi"
 version = "0.3.2"
 dependencies = [
  "daf-algorithms",
  "daf-application",
  "daf-core",
+ "daf-crypto",
  "daf-repository",
  "serde",
  "serde_json",
- "thesix",
  "tokio",
 ]
 

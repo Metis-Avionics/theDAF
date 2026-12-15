@@ -1,0 +1,13 @@
+[package]
+name = "daf-crypto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "ML-KEM/ML-DSA sealed-envelope authority for the Data Access Factory (DAF)"
+repository.workspace = true
+keywords = ["cryptography", "pqc", "ml-kem", "ml-dsa"]
+
+[dependencies]
+thesix.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

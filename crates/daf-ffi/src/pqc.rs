@@ -1,7 +1,11 @@
-//! C ABI for native post-quantum cryptography (`thesix::crypto`).
+//! C ABI for native post-quantum cryptography (`daf_crypto`, the
+//! `thesix::crypto` authority).
 //!
 //! ML-KEM (FIPS-203) and ML-DSA (FIPS-204) exposed as opaque keyring handles.
-//! No panic crosses the FFI boundary; every fallible call returns a status code
+//! This module is status-code marshalling only — the keyring handle and the
+//! sealed-envelope operations live in [`daf_crypto`], which `daf_ffi`
+//! re-exports ([`DafKeyring`]; `daf_ffi::crypto` for the full surface). No
+//! panic crosses the FFI boundary; every fallible call returns a status code
 //! and records a message for [`crate::daf_last_error_message`].
 //!
 //! Ownership:
@@ -11,11 +15,12 @@
 //!   be released with [`daf_bytes_free`] using the matching length.
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
-use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_int};
-use std::panic::{self, AssertUnwindSafe};
+use std::ffi::CStr;
+use std::os::raw::{c_char, c_int};use std::panic::{self, AssertUnwindSafe};
 
-use thesix::crypto::{Keyring, SealedEntry};
+#[doc(inline)]
+pub use daf_crypto::DafKeyring;
+use daf_crypto::{SealedEntry, sealed_from_json, sealed_to_json};
 
 use crate::{clear_last_error, set_last_error};
 
@@ -23,12 +28,6 @@ use crate::{clear_last_error, set_last_error};
 const STATUS_OK: c_int = 0;
 const STATUS_FAILED: c_int = 1;
 const STATUS_INVALID: c_int = -1;
-
-/// Opaque ML-KEM + ML-DSA keyring handle.
-pub struct DafKeyring {
-    inner: Keyring,
-    key_id: CString,
-}
 
 fn invalid(label: &str) -> c_int {
     debug_assert!(!label.is_empty(), "invalid-argument label must be named");
@@ -101,16 +100,12 @@ pub extern "C" fn daf_keyring_generate(key_id: *const c_char) -> *mut DafKeyring
         let Some(key_id) = read_cstr(key_id, "key_id") else {
             return std::ptr::null_mut();
         };
-        match Keyring::generate(key_id.clone()) {
-            Ok(inner) => match CString::new(key_id) {
-                Ok(key_id) => Box::into_raw(Box::new(DafKeyring { inner, key_id })),
-                Err(_) => {
-                    set_last_error("key_id contains an interior NUL");
-                    std::ptr::null_mut()
-                }
-            },
-            Err(_) => {
-                set_last_error("ML-KEM/ML-DSA key generation failed");
+        match DafKeyring::generate(key_id) {
+            Ok(inner) => Box::into_raw(Box::new(inner)),
+            Err(e) => {
+                // The refusal messages are part of the handle contract and
+                // surface verbatim here.
+                set_last_error(&e.to_string());
                 std::ptr::null_mut()
             }
         }
@@ -146,7 +141,7 @@ pub extern "C" fn daf_keyring_free(ptr: *mut DafKeyring) -> c_int {
 pub extern "C" fn daf_keyring_key_id(ptr: *const DafKeyring) -> *const c_char {
     clear_last_error();
     match keyring_ref(ptr) {
-        Some(handle) => handle.key_id.as_ptr(),
+        Some(handle) => handle.key_id_c().as_ptr().cast::<c_char>(),
         None => std::ptr::null(),
     }
 }
@@ -168,7 +163,7 @@ pub extern "C" fn daf_ml_dsa_sign(
         let Some(msg) = read_bytes(msg, msg_len, "msg") else {
             return STATUS_INVALID;
         };
-        match handle.inner.sign(msg) {
+        match handle.sign(msg) {
             Ok(signature) => match write_bytes(signature, out, out_len, "signature") {
                 Ok(()) => STATUS_OK,
                 Err(code) => code,
@@ -205,7 +200,7 @@ pub extern "C" fn daf_ml_dsa_verify(
         let Some(signature) = read_bytes(signature, signature_len, "signature") else {
             return STATUS_INVALID;
         };
-        match handle.inner.verify(msg, signature) {
+        match handle.verify(msg, signature) {
             Ok(()) => STATUS_OK,
             Err(_) => {
                 set_last_error("ML-DSA verification failed");
@@ -231,7 +226,7 @@ pub extern "C" fn daf_ml_dsa_verifying_key(
         let Some(handle) = keyring_ref(keyring) else {
             return STATUS_INVALID;
         };
-        let value = handle.inner.verifying_key_bytes().to_vec();
+        let value = handle.verifying_key_bytes().to_vec();
         match write_bytes(value, out, out_len, "verifying_key") {
             Ok(()) => STATUS_OK,
             Err(code) => code,
@@ -255,7 +250,7 @@ pub extern "C" fn daf_ml_kem_encapsulation_key(
         let Some(handle) = keyring_ref(keyring) else {
             return STATUS_INVALID;
         };
-        let value = handle.inner.kem_encapsulation_key_bytes().to_vec();
+        let value = handle.kem_encapsulation_key_bytes().to_vec();
         match write_bytes(value, out, out_len, "encapsulation_key") {
             Ok(()) => STATUS_OK,
             Err(code) => code,
@@ -287,14 +282,14 @@ pub extern "C" fn daf_ml_kem_seal_self(
         let Some(plaintext) = read_bytes(plaintext, plaintext_len, "plaintext") else {
             return STATUS_INVALID;
         };
-        let sealed = match handle.inner.seal_self(plaintext) {
+        let sealed = match handle.seal_self(plaintext) {
             Ok(sealed) => sealed,
             Err(_) => {
                 set_last_error("ML-KEM sealing failed");
                 return STATUS_FAILED;
             }
         };
-        let encoded = match serde_json::to_vec(&sealed) {
+        let encoded = match sealed_to_json(&sealed) {
             Ok(encoded) => encoded,
             Err(_) => {
                 set_last_error("sealed record serialization failed");
@@ -329,14 +324,14 @@ pub extern "C" fn daf_ml_kem_open_self(
         let Some(sealed) = read_bytes(sealed, sealed_len, "sealed") else {
             return STATUS_INVALID;
         };
-        let sealed: SealedEntry = match serde_json::from_slice(sealed) {
+        let sealed: SealedEntry = match sealed_from_json(sealed) {
             Ok(sealed) => sealed,
             Err(_) => {
                 set_last_error("sealed record deserialization failed");
                 return STATUS_FAILED;
             }
         };
-        let plaintext = match handle.inner.open(&sealed) {
+        let plaintext = match handle.open_self(&sealed) {
             Ok(plaintext) => plaintext,
             Err(_) => {
                 set_last_error("ML-KEM/AEAD open failed");
@@ -371,6 +366,7 @@ pub unsafe extern "C" fn daf_bytes_free(ptr: *mut u8, len: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::CString;
 
     #[test]
     fn c_abi_ml_dsa_and_ml_kem_round_trip() {
