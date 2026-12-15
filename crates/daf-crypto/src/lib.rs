@@ -16,22 +16,33 @@
 //!   ([`sealed_to_json`]/[`sealed_from_json`]);
 //! * the signed-entry routing daf-core's `SignedSubject` and
 //!   daf-application's cache projections go through
-//!   ([`sign_entry`]/[`verify_entry`]).
+//!   ([`sign_entry`]/[`verify_entry`]);
+//! * the certificate/identity authority: the self-managed ML-DSA-65 internal
+//!   CA ([`InternalCa`]) issuing server/client fabric identities with expiry
+//!   and rotation hooks, PKCS8/SPKI/PEM codecs, and chain verification
+//!   ([`identity`] module) — certificate material assembly lives here;
+//!   transport wiring lives in daf-http.
 //!
 //! Wire behavior is byte-identical with the 0.3.x surface this crate
 //! consolidated out of `daf-ffi`'s C ABI and `daf-messaging`'s send/receive:
 //! those existing tests are the behavioral spec. Sync-only — no async
-//! runtime; the primitives come from the pinned `thesix =0.6.0`
-//! (`thesix::crypto`, `pqc` default-on).
+//! runtime; the envelope primitives come from the pinned `thesix =0.6.0`
+//! (`thesix::crypto`, `pqc` default-on) and the certificate stack from the
+//! pinned rcgen/aws-lc-rs pair (see the workspace pins).
 
 #![forbid(unsafe_code)]
 
 pub mod envelope;
+pub mod identity;
 pub mod keyring;
 
 pub use envelope::{
     sealed_canonical_bytes, sealed_from_json, sealed_to_json, sign_entry, sign_sealed,
     verify_entry, verify_sealed,
+};
+pub use identity::{
+    IdentityError, IdentityMaterial, IdentityRole, InternalCa, IssuedIdentity, MlDsa65Certificate,
+    MlDsa65KeyPair, PEM_CERTIFICATE, PEM_PRIVATE_KEY, PEM_PUBLIC_KEY, verify_issued_by,
 };
 pub use keyring::{DafKeyring, KeyringGenerateError};
 

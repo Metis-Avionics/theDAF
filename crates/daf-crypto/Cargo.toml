@@ -11,3 +11,15 @@ keywords = ["cryptography", "pqc", "ml-kem", "ml-dsa"]
 thesix.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+# Certificate/identity authority (ML-DSA-65 internal CA): certificate material
+# assembly + PKCS8/SPKI/PEM codecs. The transport wiring stays in daf-http;
+# this crate is sync and `#![forbid(unsafe_code)]`, dependency-minimal
+# (machete enforces: every declaration below is used).
+rcgen.workspace = true
+aws-lc-rs.workspace = true
+rustls-pki-types.workspace = true
+base64.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

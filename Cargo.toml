@@ -50,6 +50,46 @@ thesix = { path = "../theSix", version = "=0.6.0", default-features = false, fea
 # Its default features carry a reqwest/rustls transport; daf-agents takes the
 # tool contract only, so defaults are off.
 rig-core = { version = "=0.48.0-rc.2", default-features = false }
+# TLS/PQ transport stack. Same exact-pin rule as above — the TLS semantics
+# live entirely in the pinned upstream, so the pins are exact:
+#   * rustls 0.23.49 is the newest STABLE line (0.24 is still 0.24.0-dev.3).
+#     Default features are off and re-selected: `aws_lc_rs` (the AWS-LC/BoringSSL
+#     provider), `std`, `logging`, `prefer-post-quantum`. X25519MLKEM768 hybrid
+#     key exchange ships in `crypto::aws_lc_rs::DEFAULT_KX_GROUPS` (first entry)
+#     and `SignatureScheme::ML_DSA_65` (0x0905, draft-ietf-tls-mldsa) is wired
+#     through the provider on this line — no 0.24 dev pin is needed.
+#     The `tls12` feature is deliberately NOT enabled: the termination profile
+#     is TLS 1.3-only and the shipped surface cannot request TLS 1.2; tests
+#     that prove TLS 1.2 rejection re-declare it as a dev-only feature.
+#   * aws-lc-rs 1.20.0 is the rustls backend (ML-DSA-65 sign/verify, ML-KEM).
+#     The `fips` feature exists on both rustls and aws-lc-rs but a FIPS module
+#     build (aws-lc-fips-sys) pulls a BoringSSL+FIPS module build requiring
+#     Go+cmake; that is a heavy, separately-verified build on shared machines
+#     and is deliberately deferred (see CHANGELOG Notes). Non-FIPS is the
+#     current profile; the flip is a feature change, not a code change.
+#   * rustls-pki-types 1.16.0: the codec types (CertificateDer/PrivateKeyDer)
+#     daf-crypto's identity codecs and daf-http's transport wiring share.
+#   * rcgen 0.14.12: the certificate stack (ML-DSA-65 keygen via the aws-lc-rs
+#     backend `PKCS_ML_DSA_65`, PKCS8/SPKI, PEM, X.509 assembly). Verified
+#     2026-12-15 that rcgen natively supports ML-DSA certificates.
+#   * base64 0.23.1: daf-crypto's own PEM codec — matches the `pem` crate
+#     instance rcgen already carries, so this pins no new version into the lock.
+rustls = { version = "=0.23.49", default-features = false, features = [
+    "aws_lc_rs", "std", "logging", "prefer-post-quantum",
+] }
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
+rustls-pki-types = { version = "=1.16.0" }
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+base64 = { version = "=0.23.1", default-features = false, features = ["std"] }
+# Testing discipline (program mandate): proptest at trust boundaries — the
+# identity codecs (PEM/PKCS8/DER round-trips) are the boundary here.
+proptest = "1"
+# TLS dev-test plumbing (real-socket termination tests only): pinned with the
+# stack — its own features stay off (the crypto provider is owned by rustls).
+tokio-rustls = { version = "=0.26.6", default-features = false }
+# Validity stamps for certs (rcgen's `OffsetDateTime`); the public identity
+# surface stays unix-seconds (`u64`) so consumers need no `time` import.
+time = { version = "0.3", default-features = false, features = ["std"] }
 # Internal crates — path + version pairing keeps a manifest's declared
 # version an exact match on the local sibling; `cargo publish` swaps the same
 # declaration to the registry (the path half is dev-only). Dependency order:
