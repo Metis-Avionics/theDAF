@@ -25,8 +25,10 @@ pub struct DafKeyring {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyringGenerateError {
     #[error("ML-KEM/ML-DSA key generation failed")]
+    /// The primitive suite failed to produce a keypair.
     Generate,
     #[error("key_id contains an interior NUL")]
+    /// A `key_id` with a NUL cannot be a C-friendly FFI handle name.
     InteriorNul,
 }
 

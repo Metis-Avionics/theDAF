@@ -12,6 +12,13 @@
 #   the registry already has it.
 # - Uses --allow-dirty so the pending Cargo.toml metadata fixes are included
 #   without requiring a git commit.
+# - DOC QUALITY DOES NOT BLOCK THIS TIMER. The batch publishes in dependency
+#   order on the clock; the docs.rs posture ([package.metadata.docs.rs]
+#   all-features = true per crate, strict rustdoc gate in CI) is committed
+#   BEFORE the batch fires. If docs land after a crate publishes anyway, the
+#   batch may thin-patch later: republishing only re-renders docs on the next
+#   version bump, so a crate whose docs landed post-publish carries the note
+#   into its following release rather than re-publishing the same version.
 # - Handles crates.io 429 rate limits by sleeping until the server-provided
 #   retry time (+60s buffer) and retrying. Sleeps between crates so the
 #   index can propagate dependencies.

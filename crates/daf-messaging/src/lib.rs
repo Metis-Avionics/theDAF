@@ -29,17 +29,23 @@ pub use worker::JobTopic;
 #[derive(Debug, thiserror::Error)]
 pub enum MessagingError {
     #[error("pqc error")]
+    /// A PQC primitive (sign/seal/open) failed inside daf-crypto.
     Pqc(#[from] PqcError),
     #[error("malformed")]
+    /// The message or envelope bytes violate the canonical shape.
     Malformed,
 }
 
 /// Message: sealed payload + ML-DSA signature over sealed bytes.
 #[derive(Debug, Clone)]
 pub struct SecureMessage {
+    /// The ML-KEM-sealed payload record.
     pub sealed: SealedEntry,
+    /// The ML-DSA signature over the sealed bytes.
     pub signature: Vec<u8>,
+    /// Which keyring key signed it (stable identity, not the key itself).
     pub signer_key_id: String,
+    /// Envelope format version, for forward-compatible evolution.
     pub version: u32,
 }
 
@@ -49,6 +55,7 @@ pub struct SecureMessaging {
 }
 
 impl SecureMessaging {
+    /// A sealer over the given keyring (the process's pinned PQC identity).
     pub fn new(keyring: Keyring) -> Self {
         Self { keyring }
     }

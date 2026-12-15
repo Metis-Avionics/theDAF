@@ -38,7 +38,10 @@ use std::sync::{Arc, Mutex};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DispatchOutcome {
     /// Enqueued for at-least-once delivery.
-    Accepted { queue_depth: usize },
+    Accepted {
+        /// The queue's depth right after the enqueue (bounded-queue evidence).
+        queue_depth: usize,
+    },
     /// The live `(producer, job_id)` is already queued or in flight — the
     /// replay was suppressed and nothing was enqueued.
     Duplicate,
@@ -59,7 +62,9 @@ pub enum CompleteOutcome {
 pub enum ResolvedOutcome {
     /// Retry scheduled after bounded backoff; the attempt the retry will be.
     Retried {
+        /// The attempt number the retry runs as.
         next_attempt: u8,
+        /// The backoff delay before it, in millis.
         backoff_millis: u64,
     },
     /// Left the delivery ladder into the dead-letter lane.
@@ -72,25 +77,44 @@ pub enum ResolvedOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkerDispatchError {
     #[error("dispatch is closed: the pool is shutting down")]
+    /// No new claims while the pool drains.
     ShuttingDown,
     #[error("topic {0} is reserved: only dispatch into it is the pool's dead-letter lane")]
+    /// A producer tried to dispatch into the pool's reserved dead-letter lane.
     ReservedTopic(JobTopic),
     #[error(
         "envelope identity mismatch: sealed by key {sealed} but the fabric profile binds {fabric}"
     )]
-    EnvelopeIdentityMismatch { sealed: String, fabric: String },
+    /// The seal's owner and the fabric profile's owner disagree.
+    EnvelopeIdentityMismatch {
+        /// The key identity the envelope's seal names.
+        sealed: String,
+        /// The identity the fabric profile pairs with this endpoint.
+        fabric: String,
+    },
     #[error(
         "job deadline {deadline_unix_seconds}s already passed at dispatch (now {now_unix_seconds}s)"
     )]
+    /// The job arrived already past its consumer horizon.
     DeadlinePassed {
+        /// The deadline the job declared.
         deadline_unix_seconds: u64,
+        /// Dispatch time, for the delay evidence.
         now_unix_seconds: u64,
     },
     #[error("worker queue full ({depth}/{bound}): bounded backpressure fired")]
-    QueueFull { depth: usize, bound: u16 },
+    /// The worker lane's bounded queue refused the enqueue.
+    QueueFull {
+        /// The queue's depth at refusal.
+        depth: usize,
+        /// The configured bound it hit.
+        bound: u16,
+    },
     #[error("no worker is registered for topic {0}")]
+    /// The topic names no registered worker lane.
     NoWorkerForTopic(JobTopic),
     #[error("pool: {0}")]
+    /// A pool-level failure bubbled up under dispatch.
     Pool(#[from] super::WorkerPoolError),
 }
 
@@ -98,12 +122,16 @@ pub enum WorkerDispatchError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkerPoolError {
     #[error("pool policy: {0}")]
+    /// The pool's policy failed its own validation.
     Config(#[from] super::config::ConfigError),
     #[error("worker registry: {0}")]
+    /// A worker registration failed the registry contract.
     Registry(#[from] RegistryError),
     #[error("pool core lock poisoned (a worker left the core inconsistent)")]
+    /// The core mutex was poisoned; the pool refuses rather than guess state.
     LockPoisoned,
     #[error("shutdown already drained")]
+    /// A second drain ran after the pool already drained once.
     Drained,
 }
 
@@ -140,8 +168,11 @@ impl Claim {
 /// A claim with its bound worker and sealed job — what [`WorkerPool::
 /// claim_due`] hands out for execution.
 pub struct ReservedJob {
+    /// The reserved claim (the dedupe key + lane).
     pub claim: Claim,
+    /// The registered worker bound to the job's topic.
     pub worker: Arc<dyn super::registry::Worker>,
+    /// The sealed envelope the worker will open.
     pub job: SealedJob,
 }
 
@@ -822,24 +853,38 @@ fn backoff_millis(attempt: u8, cfg: &WorkerPoolConfig) -> u64 {
 /// A bounded snapshot of the pool's loud counters and lanes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PoolMetrics {
+    /// Accepted dispatches since pool start.
     pub dispatches: u64,
+    /// Jobs acked since pool start.
     pub completed_total: u64,
+    /// Jobs dead-lettered since pool start.
     pub dead_lettered_total: u64,
+    /// Duplicate dispatches suppressed by the dedupe key.
     pub duplicates_suppressed: u64,
+    /// Jobs currently queued (not yet claimed).
     pub queue_depth: usize,
+    /// Jobs currently claimed and executing.
     pub in_flight: usize,
+    /// Entries retained in the dead-letter lane.
     pub dead_letter_retained: usize,
+    /// Loud events retained for callers.
     pub events_retained: usize,
+    /// Events evicted by the retention bound (counted, never silent).
     pub events_dropped: u64,
 }
 
 /// A graceful-drain summary (the runner folds counters, pending and events).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DrainReport {
+    /// Jobs acked during the drain window.
     pub completed_total: u64,
+    /// Jobs dead-lettered during the drain window.
     pub dead_lettered_total: u64,
+    /// Sealed envelopes returned to producers for re-dispatch.
     pub pending_returned: usize,
+    /// Duplicate dispatches suppressed during the drain.
     pub duplicates_suppressed: u64,
+    /// Events evicted by the retention bound during the drain.
     pub events_dropped: u64,
 }
 
@@ -917,7 +962,7 @@ impl WorkerPool {
     }
 
     /// Claim the due jobs (bounded scan). Callers drive the worker handles
-    /// and resolve each claim with [`WorkerPool::complete`]/[`fail`].
+    /// and resolve each claim with [`WorkerPool::complete`]/[`WorkerPool::fail`].
     pub fn claim_due(&self, now_ms: u64, now_unix: u64) -> Vec<ReservedJob> {
         let mut core = match self.lock_core() {
             Ok(core) => core,

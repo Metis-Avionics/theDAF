@@ -54,11 +54,19 @@ pub enum BucketConfigError {
     #[error(
         "bucket capacity {capacity}: must be at least 1 (a zero bucket rejects everything — name that as a decision, not a default)"
     )]
-    Capacity { capacity: u64 },
+    /// A zero-capacity bucket was attempted; the bound is >= 1.
+    Capacity {
+        /// The rejected capacity value.
+        capacity: u64,
+    },
     #[error(
         "bucket leak {leak_ms_per_token}ms/token: must be at least 1 (a zero leak never drains — divide by zero is not a rate)"
     )]
-    LeakRate { leak_ms_per_token: u64 },
+    /// A zero leak rate was attempted; the bound is >= 1 ms/token.
+    LeakRate {
+        /// The rejected leak rate, in ms per token.
+        leak_ms_per_token: u64,
+    },
 }
 
 impl BucketConfig {
@@ -90,7 +98,14 @@ pub enum BucketError {
     #[error(
         "acquire of {weight} tokens is over the bucket capacity {capacity} — unrepresentable work, rejected loud"
     )]
-    BucketOverflow { weight: u64, capacity: u64 },
+    /// An acquire whose weight exceeds the capacity outright — unrepresentable
+    /// work for any leaky bucket, rejected loud rather than clamped.
+    BucketOverflow {
+        /// The weight the caller tried to acquire.
+        weight: u64,
+        /// The bucket capacity it cannot fit into, ever.
+        capacity: u64,
+    },
 }
 
 /// The leaky bucket. `clock` is INJECTED — the bucket never reads ambient

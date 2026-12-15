@@ -1,4 +1,4 @@
-//! The rig bridge — a DAF [`Tool`] as rig's `rig_core::tool::Tool`.
+//! The rig bridge — a DAF [`Tool`](crate::tool::Tool) as rig's `rig_core::tool::Tool`.
 //!
 //! The adapter deliberately grants rig nothing but the tool call: rig's
 //! dispatch `ToolContext` is ignored (no host capabilities reach tools), and

@@ -21,14 +21,24 @@ pub enum ToolError {
     Access(#[from] daf_core::DataAccessError),
     /// The requested tool is not registered on this agent.
     #[error("tool '{tool}' is not registered on this agent")]
-    Unknown { tool: String },
+    Unknown {
+        /// The tool name the dispatch looked for.
+        tool: String,
+    },
     /// The tool itself rejected its input (fail closed, with the reason).
     #[error("tool '{tool}' rejected its input: {message}")]
-    Invalid { tool: String, message: String },
+    Invalid {
+        /// The tool that refused its input.
+        tool: String,
+        /// The refusal reason, from the tool itself.
+        message: String,
+    },
     /// The application-leg mapping expects JSON-object arguments.
     #[error("'{operation}' expects JSON-object arguments; got {found}")]
     NotAnObject {
+        /// The DataAccess operation that hit a non-object argument payload.
         operation: &'static str,
+        /// The JSON type the payload actually was.
         found: &'static str,
     },
 }

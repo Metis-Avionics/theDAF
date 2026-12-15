@@ -42,7 +42,7 @@
 //! handle (its backoff delegates to `daf_resilience::RetryPolicy`), and
 //! [`runner`] the bounded tokio execution with graceful drain.
 //!
-//! Loom note (testing discipline): [`pool::PoolCore`] is the
+//! Loom note (testing discipline): `pool::PoolCore` (private) is the
 //! scheduling-sensitive state machine (claims, permits, breaker rungs), so
 //! the loom model in `worker/loom_model.rs` (feature `loom` —
 //! `cargo test -p daf-messaging --features loom loom_model`) drives its

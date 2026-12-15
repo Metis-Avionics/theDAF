@@ -1,3 +1,10 @@
+//! The application facade over repository, cache, algorithms and the
+//! authorizer: `DataAccess` (query/CRUD with generation-checked caching) and
+//! the `DataAccessFactory` that binds it.
+//!
+//! The facade never bypasses the cache: every read compares the cached
+//! projection's generation against the repository's, and every write bumps
+//! the generation authority before responding.
 #![allow(deprecated)]
 #![allow(clippy::assertions_on_constants)]
 use std::collections::HashMap;
@@ -12,6 +19,8 @@ use daf_core::{
     PutInfo, QueryInfo, QueryResult, Repository, ResourceId, UserId, ValidationError,
 };
 
+/// The application-level data access: SQL truth through a repository, projected
+/// through a generation-checked native `thesix` cache.
 pub struct DataAccess {
     repository: Arc<dyn Repository<JsonValue>>,
     cache: Arc<DafCache>,
@@ -21,6 +30,8 @@ pub struct DataAccess {
 }
 
 impl DataAccess {
+    /// Binds the facade to its repository, cache, optional algorithms and
+    /// optional authorizer; attach a keyring with [`DataAccess::with_keyring`].
     pub fn new(
         repository: Arc<dyn Repository<JsonValue>>,
         cache: Arc<DafCache>,
@@ -47,6 +58,8 @@ impl DataAccess {
     }
 
     #[allow(clippy::type_complexity)]
+    /// The bound components for adapters that compose the facade themselves
+    /// (tests, direct embedders).
     pub fn get_components(
         &self,
     ) -> (
@@ -366,6 +379,9 @@ impl DataAccess {
     /// Signed-`Subject` `_authorize_query`. Verify ML-DSA **before** `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
     /// `static_policy_is_fail_closed`,`resource_matching_is_fail_closed`,`repository_authorizes=false`,`repository_knows_consumer_identity=false`,`identity_id_is_verified`,`tenant_id_is_effective_scope`.
     /// `daf_core::Authorizer` + `daf_core::generic::StaticPolicyAuthorizer`. No cache bypass; re-auth-on-cache-hit. `_authorize_query`.
+    ///
+    /// # Errors
+    /// `DataAccessError::Authorization` on any verification or policy refusal.
     async fn _authorize_query_signed(
         &self,
         resource_id: &str,
@@ -604,6 +620,12 @@ impl DataAccess {
         })
     }
 
+    /// Runs a resource query: generation-checked cache read first, repository
+    /// or algorithm compute on a miss.
+    ///
+    /// # Errors
+    /// `DataAccessError` for validation, authorization, repository, cache or
+    /// algorithm failure.
     pub async fn query(
         &self,
         info: QueryInfo,
@@ -646,6 +668,11 @@ impl DataAccess {
         self._execute_cache_miss(cache_key, info, user).await
     }
 
+    /// Creates a resource instance; bumps the generation authority after the
+    /// repository commits.
+    ///
+    /// # Errors
+    /// `DataAccessError` for validation, authorization or repository failure.
     pub async fn post(
         &self,
         info: PostInfo,
@@ -691,6 +718,11 @@ impl DataAccess {
         })
     }
 
+    /// Replaces a resource instance; invalidates the cached projection and
+    /// bumps the generation authority.
+    ///
+    /// # Errors
+    /// `DataAccessError` for validation, authorization or repository failure.
     pub async fn put(
         &self,
         info: PutInfo,
@@ -749,6 +781,11 @@ impl DataAccess {
         })
     }
 
+    /// Deletes a resource instance; invalidates the cached projection and
+    /// bumps the generation authority.
+    ///
+    /// # Errors
+    /// `DataAccessError` for validation, authorization or repository failure.
     pub async fn delete(
         &self,
         info: DeleteInfo,
@@ -810,6 +847,7 @@ impl DataAccess {
     }
 }
 
+/// The builder for [`DataAccess`]: collect components first, `create` at the end.
 pub struct DataAccessFactory {
     repository: Arc<dyn Repository<JsonValue>>,
     cache: Arc<DafCache>,
@@ -819,6 +857,8 @@ pub struct DataAccessFactory {
 }
 
 impl DataAccessFactory {
+    /// Starts a factory with the repository/cache and optional algorithms and
+    /// authorizer.
     pub fn new(
         repository: Arc<dyn Repository<JsonValue>>,
         cache: Arc<DafCache>,
@@ -842,6 +882,7 @@ impl DataAccessFactory {
         self
     }
 
+    /// Produces the bound facade.
     pub fn create(self) -> DataAccess {
         debug_assert!(
             Arc::strong_count(&self.repository) > 0,

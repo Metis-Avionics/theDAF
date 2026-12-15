@@ -22,8 +22,11 @@ use std::fmt;
 /// the seam stays transport-shaped; codecs live in daf-crypto).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportIdentity {
+    /// The endpoint's identity name, as the CA recorded it.
     pub common_name: String,
+    /// The endpoint's DER-encoded ML-DSA-65 leaf certificate.
     pub leaf_der: Vec<u8>,
+    /// The issuer chain (CA root first), also DER bytes.
     pub chain_der: Vec<Vec<u8>>,
 }
 
@@ -42,7 +45,9 @@ impl TransportIdentity {
 /// (`key_id` string, big-endian u32 `version`) — the sealed envelope's owner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnvelopeIdentity {
+    /// The PQC keyring identity that owns (signs/seals) the envelope.
     pub key_id: String,
+    /// The keyring entry's version.
     pub version: u32,
 }
 
@@ -52,7 +57,9 @@ pub struct EnvelopeIdentity {
 /// connector error, not a silent rebind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FabricProfile {
+    /// The mTLS half of the pairing.
     pub transport: TransportIdentity,
+    /// The sealed-envelope half of the pairing.
     pub envelope: EnvelopeIdentity,
 }
 
@@ -83,7 +90,9 @@ impl fmt::Display for TransportKind {
 /// An established channel: where, over what, with which negotiated protocol.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FabricChannel {
+    /// The address the channel was established to.
     pub endpoint: String,
+    /// Whether the channel is mTLS or the explicit plaintext reference.
     pub transport: TransportKind,
     /// The negotiated ALPN protocol (empty for the plaintext connector).
     pub protocol: String,
@@ -110,6 +119,8 @@ pub enum FabricTransportError {
 /// the envelope itself is unchanged — send/receive keep signing and opening
 /// the daf-crypto canonical bytes.
 pub trait FabricConnector: Send + Sync {
+    /// Establishes a channel to `endpoint` under `profile`; `Err` on any
+    /// refusal so failures never degrade silently into plaintext.
     fn connect(
         &self,
         profile: &FabricProfile,

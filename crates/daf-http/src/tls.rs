@@ -113,7 +113,9 @@ impl From<daf_crypto::IdentityError> for TlsError {
 /// `Strict-Transport-Security` header ([`hsts_value`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hsts {
+    /// How long clients must honour the policy (seconds).
     pub max_age_secs: u64,
+    /// Whether the policy covers subdomains.
     pub include_subdomains: bool,
 }
 

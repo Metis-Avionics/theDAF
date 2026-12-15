@@ -1,3 +1,4 @@
+//! `DataAccess` facade integration tests (legacy adapter surface).
 #![allow(deprecated)]
 use std::collections::HashMap;
 use std::sync::Arc;

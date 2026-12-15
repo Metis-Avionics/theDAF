@@ -45,8 +45,11 @@ impl WorkerCx {
 /// through [`SealedJob::open`] with the node keyring; there is no plaintext
 /// accessor by construction (the compile-visible tripwire).
 pub struct SealedJob {
+    /// The verified routing metadata (topic, producer, dedupe key, attempts).
     pub meta: JobMeta,
+    /// Which attempt (1-based) this claim runs as.
     pub attempt: u8,
+    /// The sealed body; reachable only via [`SealedJob::open`].
     sealed: daf_crypto::SealedEntry,
 }
 
@@ -126,19 +129,49 @@ pub trait Worker: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
     #[error("worker name {0:?} is not a valid identity")]
+    /// The name failed the shared identity grammar.
     BadName(String),
     #[error("worker with duplicate name {0:?}")]
+    /// Two workers in one registration batch claim the same name.
     DuplicateName(String),
     #[error("worker {worker:?} declares an invalid topic: {why}")]
-    BadTopic { worker: String, why: String },
+    /// A declared topic failed the topic grammar.
+    BadTopic {
+        /// The worker whose topic declaration failed.
+        worker: String,
+        /// Why the topic string failed.
+        why: String,
+    },
     #[error("worker {worker:?} declares no topic (a worker must serve at least one lane)")]
-    NoTopics { worker: String },
+    /// A worker registered with an empty topic set.
+    NoTopics {
+        /// The worker that serves nothing.
+        worker: String,
+    },
     #[error("topic {topic} is already served by another worker than {worker:?}")]
-    DuplicateTopic { topic: String, worker: String },
+    /// Two workers claim one delivery lane.
+    DuplicateTopic {
+        /// The contested topic.
+        topic: String,
+        /// The worker whose declaration collided with a registered lane.
+        worker: String,
+    },
     #[error("worker {worker:?} declared topic {topic} twice")]
-    RepeatedTopic { worker: String, topic: String },
+    /// One worker's declaration list contains a repeat.
+    RepeatedTopic {
+        /// The worker whose own declaration list repeats a topic.
+        worker: String,
+        /// The repeated topic.
+        topic: String,
+    },
     #[error("worker {worker:?} declared the reserved topic {topic} (dispatch owns that lane)")]
-    ReservedTopic { worker: String, topic: String },
+    /// A worker tried to register on a lane the pool reserves.
+    ReservedTopic {
+        /// The worker that tried to claim the reserved lane.
+        worker: String,
+        /// The reserved topic string.
+        topic: String,
+    },
 }
 
 /// A registered worker and its validated topic set.

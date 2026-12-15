@@ -48,10 +48,12 @@ pub enum BreakerConfigError {
     #[error(
         "breaker failure_threshold 0: a breaker that opens at ZERO failures is not a breaker — the bound is at least 1"
     )]
+    /// A failure threshold of zero was attempted; the bound is >= 1.
     Threshold,
     #[error(
         "breaker probe_window_millis 0: a zero window opens and probes in the same instant — the bound is at least 1ms"
     )]
+    /// A zero probe window was attempted; the bound is >= 1ms.
     ProbeWindow,
 }
 
@@ -126,13 +128,21 @@ pub enum BreakerEvent {
     /// Threshold crossed (or a half-open probe fell forward) — the breaker
     /// opened; `consecutive_failures` is the count that spoke.
     Opened {
+        /// When the threshold was crossed (the injected now).
         at_millis: u64,
+        /// The consecutive-failure count that opened the breaker.
         consecutive_failures: u32,
     },
     /// Half-open granted the ONE probe claim.
-    Probing { at_millis: u64 },
+    Probing {
+        /// When the probe was granted (the injected now).
+        at_millis: u64,
+    },
     /// The probe verified recovery — the breaker closed, loudly.
-    Recovered { at_millis: u64 },
+    Recovered {
+        /// When recovery was verified (the injected now).
+        at_millis: u64,
+    },
 }
 
 impl BreakerEvent {

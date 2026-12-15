@@ -1,3 +1,4 @@
+//! The compute algorithms the facade can dispatch (legacy 0.2 adapters).
 #![allow(deprecated)]
 #![allow(clippy::assertions_on_constants)]
 use std::any::Any;
@@ -15,11 +16,14 @@ struct FibonacciState {
 }
 
 #[derive(Debug)]
+/// Fibonacci computed with memoized Dynamic Programming: state pinned behind a
+/// mutex because the algorithm's memo must outlive one call.
 pub struct FibonacciDP {
     state: tokio::sync::Mutex<FibonacciState>,
 }
 
 impl FibonacciDP {
+    /// A fresh algorithm with an empty memo.
     pub fn new() -> Self {
         Self {
             state: tokio::sync::Mutex::new(FibonacciState::default()),

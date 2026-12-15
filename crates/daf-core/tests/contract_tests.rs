@@ -1,3 +1,4 @@
+//! Contract tests: the wire, wrap-identity and generation clauses of theDAF.toml.
 #![allow(deprecated)]
 use std::collections::HashMap;
 

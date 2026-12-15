@@ -16,7 +16,9 @@ pub use ca::{InternalCa, IssuedIdentity, verify_issued_by};
 
 /// PEM labels the identity codecs own.
 pub const PEM_CERTIFICATE: &str = "CERTIFICATE";
+/// PEM label for the leaf's ML-DSA-65 private key.
 pub const PEM_PRIVATE_KEY: &str = "PRIVATE KEY";
+/// PEM label for public keys the codecs round-trip.
 pub const PEM_PUBLIC_KEY: &str = "PUBLIC KEY";
 
 use std::fmt;
@@ -47,10 +49,20 @@ pub enum IdentityError {
     WrongSuite(Vec<u8>),
     /// A certificate whose validity window does not cover `at`.
     #[error("identity expired at unix {not_after} (checked at {at})")]
-    ExpiredIdentity { not_after: u64, at: u64 },
+    ExpiredIdentity {
+        /// The end of the certificate's validity window (unix seconds).
+        not_after: u64,
+        /// The instant the chain was checked at (unix seconds).
+        at: u64,
+    },
     /// A certificate whose validity window has not opened at `at`.
     #[error("identity not yet valid at unix {not_before} (checked at {at})")]
-    NotYetValid { not_before: u64, at: u64 },
+    NotYetValid {
+        /// The start of the certificate's validity window (unix seconds).
+        not_before: u64,
+        /// The instant the chain was checked at (unix seconds).
+        at: u64,
+    },
     /// The leaf's issuer does not match the CA's subject.
     #[error("leaf issuer does not match the CA subject")]
     IssuerSubjectMismatch,
@@ -258,10 +270,15 @@ impl MlDsa65Certificate {
 /// (the internal CA root), and the leaf's private key — plus validity stamps.
 #[derive(Clone)]
 pub struct IdentityMaterial {
+    /// The endpoint's own ML-DSA-65 certificate.
     pub leaf: MlDsa65Certificate,
+    /// The issuer chain (the internal CA root, leaf's issuer).
     pub chain: Vec<MlDsa65Certificate>,
+    /// ML-DSA-65 private key — never exposed or logged.
     key: MlDsa65KeyPair,
+    /// Validity window start, as unix-seconds.
     pub not_before_unix: u64,
+    /// Validity window end, as unix-seconds.
     pub expires_at_unix: u64,
 }
 

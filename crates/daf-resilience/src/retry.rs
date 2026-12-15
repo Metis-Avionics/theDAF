@@ -52,17 +52,35 @@ pub struct RetryPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RetryPolicyError {
     #[error("retry base {base_millis}ms: must be at least 1 (a zero base is not a backoff)")]
-    BaseMillis { base_millis: u64 },
+    /// A zero base was attempted; the bound is >= 1 ms.
+    BaseMillis {
+        /// The rejected base value.
+        base_millis: u64,
+    },
     #[error("retry factor {factor}: must be at least 1 (1 = flat spacing, 2 = doubling)")]
-    Factor { factor: u64 },
+    /// A zero factor was attempted; the bound is >= 1.
+    Factor {
+        /// The rejected factor value.
+        factor: u64,
+    },
     #[error(
         "retry cap {cap_millis}ms below its base {base_millis}ms: the cap is a ceiling, not a floor"
     )]
-    CapBelowBase { cap_millis: u64, base_millis: u64 },
+    /// The retry cap sits below its base — the ceiling must dominate the floor.
+    CapBelowBase {
+        /// The ceiling the policy declared.
+        cap_millis: u64,
+        /// The base it fails to sit above.
+        base_millis: u64,
+    },
     #[error(
         "retry max_attempts {max_attempts}: must be at least 1 (a zero budget dead-letters everything — name it, don't default it)"
     )]
-    NoAttempts { max_attempts: u8 },
+    /// A zero attempt budget was attempted; the bound is >= 1.
+    NoAttempts {
+        /// The rejected budget value.
+        max_attempts: u8,
+    },
 }
 
 impl RetryPolicy {
@@ -173,7 +191,10 @@ impl RetryPolicy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetryDecision {
     /// Retry now allowed; wait `delay_millis` before the next attempt.
-    Retry { delay_millis: u64 },
+    Retry {
+        /// The computed backoff delay for the next attempt, in millis.
+        delay_millis: u64,
+    },
     /// The attempt budget is spent (no deadline needed — the budget spoke).
     Exhausted,
     /// The consumer-supplied horizon passed (a hard stop, never a delay).

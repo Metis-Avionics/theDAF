@@ -23,12 +23,25 @@ pub const META_CANON_MAX: usize = 256;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobFieldError {
     #[error("identity is empty")]
+    /// An identity field was the empty string; the grammar floor is 1 byte.
     Empty,
     #[error("identity is {got} bytes (max {max})")]
-    TooLong { max: usize, got: usize },
+    /// An identity field exceeded the 64-byte grammar cap.
+    TooLong {
+        /// The identity grammar's cap (64).
+        max: usize,
+        /// The length the input had.
+        got: usize,
+    },
     #[error("invalid identity {name:?}: only ASCII [A-Za-z0-9_.-] is allowed")]
-    Grammar { name: String },
+    /// An identity field carried characters outside the grammar.
+    Grammar {
+        /// The rejected string (byte-safe rendering by the grammar).
+        name: String,
+    },
     #[error("deadline of zero seconds is not a deadline (use None)")]
+    /// A zero-second deadline asserts "already expired at dispatch" — name that
+    /// explicitly instead of encoding it here.
     DeadlineZero,
 }
 
@@ -94,7 +107,9 @@ pub type JobId = IdentField;
 /// at-least-once delivery, idempotent consume keyed `(producer, job_id)`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DedupeKey {
+    /// The producer half of the Inbox dedupe pair.
     pub producer: ProducerId,
+    /// The job-id half of the Inbox dedupe pair.
     pub job_id: JobId,
 }
 
@@ -157,12 +172,17 @@ impl fmt::Display for JobDeadline {
 /// when it was created and when it expires.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobMeta {
+    /// The lane the job serves (drives worker placement).
     pub topic: JobTopic,
+    /// Who dispatched the job (dedupe key, audit).
     pub producer: ProducerId,
+    /// The job's id within the producer's address space.
     pub job_id: JobId,
     /// Attempts already consumed by claims (0 == fresh dispatch).
     pub attempts: u8,
+    /// When the producer created the job (unix seconds; never zero).
     pub created_unix_seconds: u64,
+    /// The consumer horizon, when one was declared.
     pub deadline: Option<JobDeadline>,
 }
 
@@ -170,12 +190,16 @@ pub struct JobMeta {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobMetaError {
     #[error("meta field: {0}")]
+    /// An identity field failed its grammar.
     Field(#[from] JobFieldError),
     #[error("meta topic: {0}")]
+    /// The topic string failed the topic grammar.
     Topic(#[from] TopicError),
     #[error("meta created timestamp of zero is not a timestamp")]
+    /// A zero creation timestamp would make every deadline arithmetic wrong.
     CreatedZero,
     #[error("meta canonical form: {0}")]
+    /// The meta's canonical byte form failed length/version/digest checks.
     Canon(#[from] CanonError),
 }
 

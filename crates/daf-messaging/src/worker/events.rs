@@ -12,11 +12,20 @@ use super::topic::JobTopic;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeadLetterWhy {
     /// A `Terminal` failure — retrying can never succeed.
-    Terminal { reason: String },
+    Terminal {
+        /// The failure reason carried verbatim to the operator.
+        reason: String,
+    },
     /// The envelope deadline had already passed.
-    DeadlineExceeded { deadline_unix_seconds: u64 },
+    DeadlineExceeded {
+        /// The unix-seconds deadline the job was up against.
+        deadline_unix_seconds: u64,
+    },
     /// Transient but the attempt budget was exhausted.
-    AttemptsExhausted { attempts: u8 },
+    AttemptsExhausted {
+        /// The attempt count the ladder ran to.
+        attempts: u8,
+    },
 }
 
 impl std::fmt::Display for DeadLetterWhy {
@@ -117,48 +126,82 @@ pub enum WorkerEvent {
     /// A job was acked and (if a generation hook is wired) the cache
     /// generation authority was notified.
     JobCompleted {
+        /// The topic the job rode.
         topic: String,
+        /// The producer that dispatched it.
         producer: String,
+        /// The job's id within the producer's address space.
         job_id: String,
+        /// Which attempt completed (1 = first).
         attempts: u8,
     },
     /// A transient failure entered the bounded backoff (re-queued for a later
     /// claim with attempt `next_attempt`).
     JobRetryScheduled {
+        /// The topic the job rode.
         topic: String,
+        /// The job's id within the producer's address space.
         job_id: String,
+        /// The attempt number the retry runs as.
         next_attempt: u8,
+        /// The computed backoff before that attempt.
         backoff_millis: u64,
+        /// The transient failure reason.
         reason: String,
     },
     /// A job left the delivery ladder into the dead-letter lane (sealed
     /// payload preserved).
     JobDeadLettered {
+        /// The topic the job rode.
         topic: String,
+        /// The producer that dispatched it.
         producer: String,
+        /// The job's id within the producer's address space.
         job_id: String,
+        /// Why the ladder gave up.
         why: DeadLetterWhy,
     },
     /// The retention bound on the dead-letter yielded the oldest entry to the
     /// newest (loud, counted — not silent).
-    DeadLetterOverflowed { dropped_job_id: String },
+    DeadLetterOverflowed {
+        /// The id of the entry the retention dropped.
+        dropped_job_id: String,
+    },
     /// A duplicate dispatch was suppressed (idempotent consume held).
-    DuplicateSuppressed { producer: String, job_id: String },
+    DuplicateSuppressed {
+        /// The producer that re-dispatched the duplicate.
+        producer: String,
+        /// The job id the dedupe key matched.
+        job_id: String,
+    },
     /// Consecutive-failure threshold crossed — the worker's breaker opened.
     BreakerOpened {
+        /// The worker whose breaker opened.
         worker: String,
+        /// The count that tripped it.
         consecutive_failures: u8,
     },
     /// The breaker went half-open and granted exactly one probe claim.
-    BreakerProbing { worker: String },
+    BreakerProbing {
+        /// The worker now probing.
+        worker: String,
+    },
     /// The half-open probe succeeded — the breaker recovered, loudly.
-    BreakerRecovered { worker: String },
+    BreakerRecovered {
+        /// The worker that recovered.
+        worker: String,
+    },
     /// The generation hook panicked; the ack stands, the fault is loud.
-    GenerationHookPanicked { job_id: String },
+    GenerationHookPanicked {
+        /// The job whose completion hook panicked.
+        job_id: String,
+    },
     /// The pool drained on shutdown: how much completed, how much was
     /// returned to the producer for durable re-dispatch.
     ShutdownDrained {
+        /// Jobs acked during the drain window.
         completed: u64,
+        /// Sealed envelopes returned to the producer.
         pending_returned: usize,
     },
 }

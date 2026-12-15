@@ -17,6 +17,13 @@ members = [
     "crates/daf-agents",
 ]
 
+[workspace.lints.rust]
+# The docs.rs page is what a downstream reader actually lives with, and a
+# public item without a doc comment is a promise that reader cannot check.
+# Warn, not deny, so the sweep stays verifiable without leaning on a blanket
+# `allow` to hide anything.
+missing_docs = "warn"
+
 [workspace.package]
 version = "0.3.4"
 edition = "2024"

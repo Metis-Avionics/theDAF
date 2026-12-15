@@ -7,11 +7,15 @@
 /// What a completed job hands to the generation authority.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobCompletion {
+    /// The topic the completed job rode.
     pub topic: super::topic::JobTopic,
+    /// The producer that dispatched it.
     pub producer: super::job::ProducerId,
+    /// The job's id within the producer's address space.
     pub job_id: super::job::JobId,
     /// Attempts the job consumed before completing.
     pub attempts: u8,
+    /// When the completion was acked (unix seconds).
     pub completed_unix_seconds: u64,
 }
 
@@ -25,6 +29,7 @@ pub struct JobCompletion {
 ///   job's continuation — the pool catches a panicking hook and routes it to
 ///   a loud event, but the panic is still the implementor's bug).
 pub trait GenerationHook: Send + Sync {
+    /// Bumps whatever generation surfaces the completed job's topic touches.
     fn on_job_completed(&self, report: &JobCompletion);
 }
 

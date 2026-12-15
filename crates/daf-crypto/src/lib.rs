@@ -2,7 +2,7 @@
 //! authority for the Data Access Factory.
 //!
 //! One crate is the single crypto surface: every DAF call site names
-//! [`daf_crypto`], never `thesix::crypto` directly, so a protocol change
+//! `daf_crypto`, never `thesix::crypto` directly, so a protocol change
 //! lands in exactly one place. What lives here:
 //!
 //! * the keyring handle ([`DafKeyring`]): ML-DSA sign/verify, ML-KEM

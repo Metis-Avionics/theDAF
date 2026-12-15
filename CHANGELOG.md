@@ -8,6 +8,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Docs wave: real cargo docs for the crates.io batch.** `missing_docs = "warn"`
+  as a workspace lint with the sweep driven to **zero** across all 12 crates (lib
+  + all targets + all features): every module opens with an inner doc comment and
+  every pub item carries an honest `///` — the sealed job envelope's typed
+  rejections, the worker pool's outcome/error enums field by field, the
+  resilience primitives' policy errors, the FFI ABI surface, the generic macros.
+  The rustdoc gate is contractual and strict: `RUSTDOCFLAGS="-D warnings" cargo
+  doc --workspace --no-deps --all-features` passes (five broken intra-doc links
+  it exposed are fixed; each pointed at a private item or a crate alias, and
+  every fix states which). CI gains a `rustdoc` job running exactly that
+  command; docs.rs posture committed pre-batch: `[package.metadata.docs.rs]
+  all-features = true` on every crate. daf-crypto decision recorded: its
+  `aws-lc-rs` dependency is unconditional, so `aws-lc-sys` must build on docs.rs
+  for this crate either way — its docs.rs-aware build path (prebuilt
+  NASM/bindings) is the supported posture, and it builds green locally. The
+  publish script records that docs quality does not block the batch timer and
+  that a crate whose docs land after publication may be thin-patched (documented
+  at its next version bump) since same-version republishing does not re-render.
 - **Resilience primitives (`daf-resilience` 0.1.0) — ONE authority per concept.** The user directive held as a contract clause: **leaky-bucket tokens, exponential backoff + retries, and circuit breakers are theDAF primitives**, now one crate (`crates/daf-resilience`, tokio-free sync core, `#![forbid(unsafe_code)]`, policy-sized configs with NO `Default`, injected `clock::Clock` — `MonotonicClock` in production, `FrozenClock` for the deterministic synthetic timelines). `theDAF.toml [resilience]` binds it (26 slots, 19 strict gate rows); the consumer map is `docs/daf-resilience-consumer-map.md`.
   * **`bucket::LeakyBucket`** — burst = capacity, steady-state leak in integer-exact arithmetic (no float, no drift: the sub-token fraction rides an anchor), ops `try_acquire` (unit) / `acquire_at(weight)` (batch) / `available()`; proptest-pinned invariants: allowance never negative, never over capacity, monotone leak under a monotone clock, exact fractions under arbitrary intervals; `weight > capacity` is the loud-typed `BucketError::BucketOverflow`; zero policy forms are typed refusals (`BucketConfigError::Capacity`/`LeakRate`; unsigned fields make negatives unrepresentable).
   * **`retry::RetryPolicy` + `RetryClass`** — bounded, overflow-checked, saturating exponential backoff (`backoff_millis(attempt)`, the attempt is the 1-based consumed count; `EXPONENTIAL_FACTOR` = classic doubling); `decide()` → `Retry{delay} | Exhausted | DeadlineExceeded` — the consumer-supplied deadline (the NIS2/CER horizon lane) is a hard stop checked BEFORE the budget; failures classify `Transient | Terminal | DeadlineExceeded` so retries AND breakers key on ONE taxonomy; deterministic jitter via seeded SplitMix64 (the suite's only-randomness convention — golden vectors pinned, non-cryptographic by design, at most +50%, never shortens).

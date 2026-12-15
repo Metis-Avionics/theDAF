@@ -2,7 +2,7 @@
 //! `cargo test -p daf-messaging --features loom loom_model` (off by default;
 //! CI does not pay the exploration).
 //!
-//! What loom drives: the pure [`PoolCore`] transitions under every
+//! What loom drives: the pure `PoolCore` transitions under every
 //! interleaving of concurrent dispatch and concurrent claim resolution. The
 //! production wrapper guards the core with one mutex (poison → typed
 //! error); the model guards it with `loom::sync::Mutex` — the

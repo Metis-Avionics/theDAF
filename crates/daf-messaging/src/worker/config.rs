@@ -92,8 +92,11 @@ pub struct WorkerPoolConfig {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     #[error("pool policy {field}: {why}")]
+    /// A pool policy field failed a bound; loud and field-named.
     Policy {
+        /// The policy field that refused validation.
         field: &'static str,
+        /// What shape it required.
         why: &'static str,
     },
 }

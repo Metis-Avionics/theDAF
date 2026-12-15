@@ -1,3 +1,8 @@
+//! The in-memory repository.
+//!
+//! A `HashMap` behind a shared `RwLock`, satisfying
+//! `daf_core::Repository` exactly as SQL would — including the try_update /
+//! try_delete compare-and-swap edges.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -5,6 +10,8 @@ use daf_core::Repository;
 use daf_core::{RepositoryError, ResourceId};
 
 #[derive(Debug, Clone, Default)]
+/// The in-memory `Repository`: a shared `RwLock` map for tests and for
+/// embedders that need the facade semantics without a database.
 pub struct MemoryRepository<T> {
     store: Arc<tokio::sync::RwLock<HashMap<String, T>>>,
 }
@@ -12,6 +19,7 @@ pub struct MemoryRepository<T> {
 impl<T: Clone + Send + Sync + 'static + serde::Serialize + std::fmt::Debug + PartialEq>
     MemoryRepository<T>
 {
+    /// An empty store; entries live as long as a clone of this handle does.
     pub fn new() -> Self {
         Self {
             store: Arc::new(tokio::sync::RwLock::new(HashMap::new())),

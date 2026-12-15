@@ -31,20 +31,28 @@ const CODEC_TRAILER: usize = 8;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum JobEnvelopeError {
     #[error("job envelope meta: {0}")]
+    /// The routing metadata inside the envelope failed its own shape checks.
     Meta(#[from] JobMetaError),
     #[error("job envelope codec: {0}")]
+    /// The canonical byte form failed length/magic/version/digest checks.
     Codec(#[from] CanonError),
     #[error("sealed open rejected: unknown identity (envelope sealed to a foreign keyring)")]
+    /// The AEAD opened to nothing this keyring knows: encapsulated for a foreign node.
     UnknownIdentity,
     #[error("sealed open rejected: payload tampered (AEAD failure)")]
+    /// The AEAD authentication tag failed — sealed bytes are not what was stored.
     SealTampered,
     #[error("sealed open rejected: malformed sealed record")]
+    /// The sealed record did not decode as a daf-crypto `SealedEntry`.
     SealedMalformed,
     #[error("sealed record rejected: {0}")]
+    /// The decoded sealed record failed a daf-crypto shape rule.
     SealedRecord(String),
     #[error("sealed open rejected: {0}")]
+    /// The sealed open refused the record, with daf-crypto's own wording.
     Seal(String),
     #[error("routing metadata tampered: the meta-chain seal disagrees with the envelope meta")]
+    /// The meta-chain (routing metadata bound into the seal) does not verify.
     MetaChainMismatch,
 }
 
@@ -52,7 +60,9 @@ pub enum JobEnvelopeError {
 /// the payload.
 #[derive(Debug, Clone)]
 pub struct JobBody {
+    /// The verified routing metadata.
     pub meta: JobMeta,
+    /// The decrypted payload bytes.
     pub payload: Vec<u8>,
 }
 

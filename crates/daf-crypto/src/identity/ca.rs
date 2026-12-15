@@ -38,7 +38,9 @@ pub struct Record {
 /// An issuance result: the record (metadata) plus the material (certs + key).
 #[derive(Debug)]
 pub struct IssuedIdentity {
+    /// The CA's metadata record for this issuance.
     pub record: Record,
+    /// The issued certificate material.
     pub material: IdentityMaterial,
 }
 

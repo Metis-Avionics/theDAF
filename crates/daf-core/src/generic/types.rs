@@ -210,7 +210,9 @@ fn push_field(out: &mut Vec<u8>, b: &[u8]) {
 /// **Signed `Subject`.** ML-DSA (`daf_crypto`) verified before `identity_id`,`tenant_id`,`roles`,`is_global_admin`. `StaticPolicyAuthorizer`. `key_id`,`version`. `repository_authorizes=false`.
 #[derive(Debug, Clone)]
 pub struct SignedSubject {
+    /// The subject as parsed (unverified until [`SignedSubject::verify`]).
     pub subject: Subject,
+    /// The ML-DSA signed record over the subject's canonical bytes.
     pub signed: daf_crypto::SignedEntry,
 }
 

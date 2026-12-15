@@ -107,7 +107,8 @@ impl TokenBucket {
     /// no `Default` policy).
     ///
     /// # Errors
-    /// [`BucketConfigError`] via [`BucketConfig`] — the zero forms are the
+    /// [`crate::bucket::BucketConfigError`] via
+    /// [`crate::bucket::BucketConfig`] — the zero forms are the
     /// loud boundary (the fork reads `points`/`duration` from env, so the
     /// zero env value is a loud refusal, never a limiter that admits all).
     pub fn new(

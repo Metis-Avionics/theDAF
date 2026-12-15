@@ -20,3 +20,15 @@ sha2.workspace = true
 hex.workspace = true
 tokio.workspace = true
 thesix.workspace = true
+
+[lints]
+workspace = true
+# docs.rs posture (2026-12-15 decision): the all-features rustdoc build with
+# `-D warnings` passes locally for the whole workspace, and the only optional
+# feature dependencies (loom, token-bucket toggle) are pure Rust — so the
+# docs.rs build renders with all features. daf-crypto note: `aws-lc-rs` is an
+# unconditional dependency here, so its `aws-lc-sys` C build runs on docs.rs
+# for this crate either way; aws-lc-sys's build script detects docs.rs and
+# uses its prebuilt-NASM/binding path, which is the supported docs.rs posture.
+[package.metadata.docs.rs]
+all-features = true

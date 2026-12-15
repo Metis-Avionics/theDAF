@@ -36,21 +36,46 @@ pub const NODE_SCHEDULE_SURFACES: [&str; 6] = [
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TopicError {
     #[error("topic name is empty")]
+    /// An empty topic name; the grammar floor is 1 byte.
     Empty,
     #[error("topic name is {got} bytes (max {max})")]
-    TooLong { max: usize, got: usize },
+    /// The topic string exceeded its grammar cap.
+    TooLong {
+        /// The grammar's length cap.
+        max: usize,
+        /// The length the input had.
+        got: usize,
+    },
     #[error("invalid topic name {name:?}: only [a-z0-9] segments joined by single '-' are allowed")]
-    Grammar { name: String },
+    /// The topic string failed the segment grammar.
+    Grammar {
+        /// The rejected name, quoted for the operator.
+        name: String,
+    },
     #[error("unknown topic domain {domain:?}: expected schedule|flow|mail|export|worker")]
-    UnknownDomain { domain: String },
-    #[error("invalid topic {topic:?}: domain {domain:?} requires {shape}")]
-    BadRest {
-        topic: String,
+    /// The domain half named no Node-side worker surface.
+    UnknownDomain {
+        /// The domain segment that did not resolve.
         domain: String,
+    },
+    #[error("invalid topic {topic:?}: domain {domain:?} requires {shape}")]
+    /// The domain resolved but its remainder violated the domain's grammar.
+    BadRest {
+        /// The full rejected topic string.
+        topic: String,
+        /// The domain half, which did resolve.
+        domain: String,
+        /// What the domain's remainder grammar requires.
         shape: &'static str,
     },
     #[error("invalid export shard {rest:?}: expected a decimal index in 0..={max}")]
-    BadShard { rest: String, max: u16 },
+    /// The export shard remainder is not a decimal index inside the bound.
+    BadShard {
+        /// The shard segment that failed to parse as an index.
+        rest: String,
+        /// The inclusive shard bound.
+        max: u16,
+    },
 }
 
 /// A grammar-checked topic name segment (`[a-z0-9]` joined by single `-`).

@@ -1,3 +1,4 @@
+//! Echo/query and write/mutation domain behaviour over the generic contract.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 #![allow(deprecated)]
 
@@ -13,17 +14,23 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Query input fixture: the echoed value.
 pub struct EchoInput {
+    /// The value the domain echoes back.
     pub value: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Query output fixture.
 pub struct EchoOutput {
+    /// The echoed value.
     pub value: i64,
+    /// The verified caller's identity id.
     pub caller: String,
 }
 
 #[derive(Debug, Clone, Default)]
+/// The no-op query domain fixture.
 pub struct EchoQueryDomain;
 
 #[async_trait]
@@ -60,22 +67,29 @@ impl QueryDomain<()> for EchoQueryDomain {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Mutation input fixture.
 pub struct WriteInput {
+    /// The value to write.
     pub value: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Mutation output fixture.
 pub struct WriteOutput {
+    /// The written value.
     pub value: i64,
+    /// Total writes recorded by the fixture.
     pub writes: u64,
 }
 
 #[derive(Debug, Default)]
+/// Fixtures' shared write counter.
 pub struct State {
     writes: Mutex<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
+/// The write-side mutation domain fixture.
 pub struct EchoMutationDomain {
     state: std::sync::Arc<State>,
 }

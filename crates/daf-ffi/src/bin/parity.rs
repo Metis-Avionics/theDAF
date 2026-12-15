@@ -1,4 +1,7 @@
+//! The FFI parity harness: C-ABI calls vs the typed Rust surface, same
+//! inputs must agree (invoked by the CI parity-differential job).
 #![allow(deprecated)]
+
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;

@@ -16,17 +16,28 @@ pub const FAILURE_REASON_MAX: usize = 256;
 pub enum JobFailure {
     /// Retryable: transient downstream condition (bounded backoff, attempts
     /// capped by the pool policy, then dead-letter).
-    Transient { reason: String },
+    Transient {
+        /// Why the attempt failed, for the retry backoff's event record.
+        reason: String,
+    },
     /// The per-job execution timeout elapsed (transient semantics: the pool
     /// retries it the same way, bounded).
-    TimedOut { millis: u32 },
+    TimedOut {
+        /// The timeout budget, in millis, that the attempt exceeded.
+        millis: u32,
+    },
     /// Permanent: retrying can never succeed (bad request shape, poisoned
     /// input) — dead-letter immediately.
-    Terminal { reason: String },
+    Terminal {
+        /// Why the job can never succeed under retry.
+        reason: String,
+    },
     /// The envelope deadline was already past at the moment the job was
     /// resolved — dead-letter immediately (a timed-out report is not re-run).
     DeadlineExceeded {
+        /// The unix-seconds deadline the consumer supplied.
         deadline_unix_seconds: u64,
+        /// When the check ran, so the delay is computable from evidence.
         now_unix_seconds: u64,
     },
 }

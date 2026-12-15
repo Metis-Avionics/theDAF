@@ -35,6 +35,7 @@ struct AppState {
 }
 
 #[derive(Debug)]
+/// The axum error projection: maps `DataAccessError` classes onto HTTP codes.
 pub struct AppError(DataAccessError);
 
 impl IntoResponse for AppError {
@@ -65,11 +66,14 @@ where
     }
 }
 
+/// The facade's HTTP router (query + CRUD), held for mounting.
 pub struct DataAccessRouter {
     router: Router,
 }
 
 impl DataAccessRouter {
+    /// Builds the facade's HTTP router, resolving the caller's identity with
+    /// `get_current_user` per request.
     pub fn new<F, Fut>(data_access: Arc<DataAccess>, get_current_user: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -92,6 +96,7 @@ impl DataAccessRouter {
         Self { router }
     }
 
+    /// The built `axum::Router`, ready to mount.
     pub fn into_router(self) -> Router {
         self.router
     }

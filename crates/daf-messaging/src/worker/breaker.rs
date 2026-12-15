@@ -79,7 +79,10 @@ pub enum LadderDecision {
     /// Allow the claim on the closed rung.
     Allow,
     /// Grant the one half-open probe claim; the event rides with it.
-    GrantProbe { event: WorkerEvent },
+    GrantProbe {
+        /// The loud transition this grant carries to the pool's event ledger.
+        event: WorkerEvent,
+    },
     /// No claim while open (or while the probe is out).
     Refuse,
 }

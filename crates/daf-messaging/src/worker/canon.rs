@@ -6,17 +6,49 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CanonError {
     #[error("canonical form too short ({got} bytes, need at least {need})")]
-    Short { need: usize, got: usize },
+    /// The input ended before the codec's fixed prologue/field could be read.
+    Short {
+        /// Bytes the codec needed.
+        need: usize,
+        /// Bytes the input actually had.
+        got: usize,
+    },
     #[error("bad canonical magic (found {found:?})")]
-    Magic { found: [u8; 4] },
+    /// The input is not a canonical record of this family.
+    Magic {
+        /// The first four bytes of the (wrong) input.
+        found: [u8; 4],
+    },
     #[error("unsupported canonical version {got} (want {want})")]
-    Version { want: u8, got: u8 },
+    /// The record declares a version this codec does not speak.
+    Version {
+        /// The version this codec speaks.
+        want: u8,
+        /// The version the input declared.
+        got: u8,
+    },
     #[error("canonical field of {got} bytes exceeds its cap {cap}")]
-    TooLong { cap: usize, got: usize },
+    /// A length-prefixed field blew its hard cap.
+    TooLong {
+        /// The field's hard length cap.
+        cap: usize,
+        /// The length the length-prefix claimed.
+        got: usize,
+    },
     #[error("canonical form has {extra} unconsumed trailing bytes")]
-    Trailing { extra: usize },
+    /// The walk consumed every field but bytes remain — the record is not canonical.
+    Trailing {
+        /// How many bytes are left after the last field.
+        extra: usize,
+    },
     #[error("integrity trailer mismatch: computed {got:#018x}, stored {want:#018x}")]
-    Digest { got: u64, want: u64 },
+    /// The stored FNV-1a-64 trailer disagrees with the consumed bytes.
+    Digest {
+        /// The trailer the walk computed over the consumed bytes.
+        got: u64,
+        /// The trailer stored in the form.
+        want: u64,
+    },
 }
 
 /// A bounded reader walking a canonical byte form left to right.
