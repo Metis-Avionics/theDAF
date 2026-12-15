@@ -138,7 +138,9 @@ class TestTlsPins:
 
     def test_tls_semantics_are_pinned_loud(self) -> None:
         tls = contract()["tls"]
-        assert tls["stable_line"] is True, "a dev pin was taken without an owner decision"
+        assert (
+            tls["stable_line"] is True
+        ), "a dev pin was taken without an owner decision"
         assert tls["tls13_only"] is True
         assert tls["tls12_feature_compiled_out"] is True
         assert tls["hybrid_kx"] == "X25519MLKEM768"
