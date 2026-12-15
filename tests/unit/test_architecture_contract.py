@@ -204,3 +204,111 @@ class TestWorkersClauses:
         assert workers["version"] == workspace()["workspace"]["package"]["version"], (
             "the [workers] contract version drifted from the shipped version"
         )
+
+    def test_workers_repointed_powers_are_the_resilience_authority(self) -> None:
+        """0.3.4 re-pointing: the ladder/backoff powers delegate to
+        daf-resilience — the [workers] gate rows must name the resilience
+        proof files, and the worker's parity proofs must stay bound."""
+        proofs = {
+            b["clause"]: b["proof"]
+            for b in contract().get("gates", {}).get("binding", [])
+        }
+        for clause in ("workers.retry_backoff", "workers.breaker_ladder"):
+            assert proofs[clause].startswith("crates/daf-resilience/tests/"), (
+                f"{clause} must point at the resilience authority: {proofs[clause]!r}"
+            )
+        for clause in (
+            "resilience.worker_breaker_delegation",
+            "resilience.worker_retry_delegation",
+            "resilience.worker_class_delegation",
+        ):
+            assert proofs[clause].startswith("crates/daf-messaging/tests/worker_pool.rs"), (
+                f"the worker parity proofs stay bound: {clause} = {proofs[clause]!r}"
+            )
+
+
+class TestResilienceClauses:
+    """The [resilience] primitives contract: ONE authority per concept,
+    machine-checked (bucket / retry / breaker)."""
+
+    def test_resilience_clauses_are_bound(self) -> None:
+        clauses = {
+            b["clause"]
+            for b in contract().get("gates", {}).get("binding", [])
+        }
+        required = {
+            "resilience.bucket_invariants",
+            "resilience.bucket_zero_forms",
+            "resilience.backoff_bounds",
+            "resilience.worker_backoff_byte_identity",
+            "resilience.deadline_stops",
+            "resilience.determinism_seeds",
+            "resilience.fail_closed_configs",
+            "resilience.breaker_transition_table",
+            "resilience.half_open_single_probe",
+            "resilience.loud_recovery",
+            "resilience.payload_faults_never_feed",
+            "resilience.breaker_fail_closed_configs",
+            "resilience.breaker_loom",
+            "resilience.token_bucket_mapping",
+            "resilience.token_bucket_feature_gated",
+            "resilience.soak",
+            "resilience.worker_breaker_delegation",
+            "resilience.worker_retry_delegation",
+            "resilience.worker_class_delegation",
+        }
+        missing = required - clauses
+        assert not missing, f"unbound resilience clauses: {sorted(missing)}"
+
+    def test_resilience_semantics_are_pinned_loud(self) -> None:
+        resilience = contract()["resilience"]
+        assert resilience["crate"] == "daf-resilience", (
+            "the primitives authority is its own leaf crate"
+        )
+        # The new leaf's declared version is the contract's version.
+        crate_manifest = REPO / "crates/daf-resilience/Cargo.toml"
+        version = tomllib.load(crate_manifest.open("rb"))["package"]["version"]
+        assert resilience["version"] == version, (
+            "the [resilience] contract version drifted from the crate manifest"
+        )
+        assert resilience["tokio_free_core"] is True
+        assert resilience["sync_only"] is True
+        assert resilience["forbid_unsafe"] is True
+        assert resilience["policy_sized_no_default"] is True
+        assert resilience["loud_transitions"] is True
+        assert resilience["half_open_single_probe"] is True
+        # ONE authority per concept — the three concepts name their types.
+        one_authority = resilience["one_authority"]
+        for authority in ("LeakyBucket", "RetryPolicy", "CircuitBreaker"):
+            assert authority in one_authority, f"the authority names {authority!r}"
+        # The consumer map names the three consumption lanes.
+        consumer_map = resilience["consumer_map"]
+        for lane in ("rate-limiter port", "RetryPolicy", "CircuitBreaker"):
+            assert lane in consumer_map, f"the consumer map names {lane!r}"
+        # The determinism convention: seeded SplitMix64 is the only randomness.
+        assert "SplitMix64" in resilience["deterministic_jitter"], (
+            "the suite's only-randomness convention is SplitMix64"
+        )
+        # The bucket mapping decision is evidenced (fixed-window limiter).
+        mapping = resilience["directus_limiter_mapping"]
+        assert "FIXED-WINDOW" in mapping, (
+            "the probed fork semantics are named (the fork limiter is not a leaky bucket)"
+        )
+        assert "msBeforeNext" in mapping, "the retry_after mapping is named"
+        assert "REQUESTS_EXCEEDED" in mapping, "the port's error semantics are named"
+        assert "rate-limiter-flexible" in mapping, "the probed source is named"
+
+    def test_resilience_crate_is_declared_in_the_workspace(self) -> None:
+        ws = workspace()
+        assert "crates/daf-resilience" in ws["workspace"]["members"], (
+            "the resilience leaf is a workspace member"
+        )
+        dep = ws["workspace"]["dependencies"]["daf-resilience"]
+        assert dep["version"] == contract()["resilience"]["version"], (
+            "the workspace dependency pairing drifted from the contract version"
+        )
+        consumer_manifest = REPO / "crates/daf-messaging/Cargo.toml"
+        declared = tomllib.load(consumer_manifest.open("rb"))
+        assert "daf-resilience" in declared.get("dependencies", {}), (
+            "daf-messaging (the refactored consumer) declares the authority"
+        )

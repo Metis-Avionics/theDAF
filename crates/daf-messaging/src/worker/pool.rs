@@ -28,6 +28,7 @@ use super::registry::{RegistryError, SealedJob, WorkerRegistry};
 use super::topic::JobTopic;
 use crate::transport::TransportKind;
 use daf_crypto::Keyring;
+use daf_resilience::{FailureClass, RetryDecision, RetryPolicy};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::panic::AssertUnwindSafe;
 use std::sync::{Arc, Mutex};
@@ -190,12 +191,27 @@ pub(crate) struct PoolCore {
 
 impl PoolCore {
     /// Build the core: config validated by the pool constructor, registry
-    /// validated by registration — the ladder map mirrors registered names.
+    /// validated by registration — the ladder map mirrors registered names
+    /// and carries the pool's (validated) breaker bounds to the shared
+    /// daf-resilience machine.
     pub(crate) fn new(cfg: WorkerPoolConfig, registry: WorkerRegistry) -> Self {
+        debug_assert!(
+            cfg.breaker_failure_threshold >= 1,
+            "the ladder policy is validated"
+        );
+        debug_assert!(
+            cfg.breaker_probe_millis >= 1,
+            "the ladder's probe window is validated"
+        );
         let ladders = registry
             .all_names()
             .into_iter()
-            .map(|name| (name.to_string(), BreakerLadder::new()))
+            .map(|name| {
+                (
+                    name.to_string(),
+                    BreakerLadder::new(cfg.breaker_failure_threshold, cfg.breaker_probe_millis),
+                )
+            })
             .collect::<HashMap<_, _>>();
         debug_assert_eq!(ladders.len(), registry.len(), "one ladder per worker");
         Self {
@@ -571,9 +587,22 @@ impl PoolCore {
             self.dead_letter_envelope(&key, inf.envelope, why, now_ms);
             return ResolvedOutcome::DeadLettered;
         }
-        if !failure.is_retryable() {
-            // Terminal / deadline payloads dead-letter immediately and do not
-            // feed the breaker (the worker behaved; the payload did not).
+        // The classification authority: the RESILIENCE taxonomy
+        // (`resilience_class()` — the `RetryClass` impl on `JobFailure` in
+        // `worker/failure.rs`), with the worker's own `is_retryable` lane
+        // parity-belted — one authority for
+        // Transient/Terminal/DeadlineExceeded, payload faults never feed
+        // the breaker as a CONSEQUENCE of the class.
+        let class = failure.resilience_class();
+        debug_assert_eq!(
+            failure.is_retryable(),
+            matches!(class, FailureClass::Transient),
+            "the worker taxonomy and the resilience class agree"
+        );
+        if !matches!(class, FailureClass::Transient) {
+            // Terminal / deadline payloads dead-letter immediately and do
+            // not feed the breaker (the worker behaved; the payload did
+            // not).
             let key = claim.key;
             let why = DeadLetterWhy::of(failure);
             self.dead_letter_envelope(&key, inf.envelope, why, now_ms);
@@ -597,6 +626,16 @@ impl PoolCore {
             self.dead_letter_envelope(&key, inf.envelope, why, now_ms);
             return ResolvedOutcome::DeadLettered;
         }
+        // The retry authority AGREES the budget holds (parity belt — the
+        // pool owns the AttemptsExhausted dead-letter lane's events; the
+        // authority owns the number that follows).
+        debug_assert!(
+            matches!(
+                retry_policy(&self.cfg).decide(inf.attempt, now_unix),
+                RetryDecision::Retry { .. }
+            ),
+            "the retry authority agrees the budget holds"
+        );
         let backoff = backoff_millis(inf.attempt, &self.cfg);
         let next_attempt = inf.attempt.saturating_add(1);
         let mut envelope = inf.envelope;
@@ -731,14 +770,51 @@ fn claims_match(inf: &InFlight, claim: &Claim) -> bool {
     matched
 }
 
-/// Bounded exponential backoff: `base · 2^(attempt-1)` capped at the policy
-/// max (saturating at every step — no overflow path exists).
+/// The worker's retry-authority view: the pool policy re-sizes
+/// daf-resilience's single bounded-exponential (factor 2 — the ladder's
+/// classic doubling), carrying the attempt budget. The envelope deadline
+/// stays the payload lane (JobDeadline); the policy carries NO deadline —
+/// there is exactly one deadline authority per lane.
+fn retry_policy(cfg: &WorkerPoolConfig) -> RetryPolicy {
+    debug_assert!(
+        cfg.backoff_base_millis >= 1 && cfg.backoff_max_millis >= cfg.backoff_base_millis,
+        "the pool policy gate validated the backoff bounds"
+    );
+    debug_assert!(
+        cfg.max_attempts >= 1,
+        "the pool policy gate validated the budget"
+    );
+    let policy = RetryPolicy {
+        base_millis: u64::from(cfg.backoff_base_millis),
+        factor: daf_resilience::EXPONENTIAL_FACTOR,
+        cap_millis: u64::from(cfg.backoff_max_millis),
+        max_attempts: cfg.max_attempts,
+        deadline_unix_seconds: None,
+    };
+    debug_assert!(
+        policy.validate().is_ok(),
+        "the pool policy bounds carry into the retry authority"
+    );
+    debug_assert!(
+        policy.deadline_unix_seconds.is_none(),
+        "the pool policy carries no deadline (the envelope deadline is the payload lane)"
+    );
+    policy
+}
+
+/// Bounded exponential backoff after the consumed attempt — DELEGATED to
+/// daf-resilience's single authority (byte-identical on the pool's bound
+/// space; proven against the archived computation by
+/// `daf-resilience/tests/retry.rs: backoff_matches_the_worker_reference_byte_for_byte`).
 fn backoff_millis(attempt: u8, cfg: &WorkerPoolConfig) -> u64 {
     debug_assert!(attempt >= 1, "backoff follows a consumed attempt");
-    let shift = u32::from(attempt.saturating_sub(1)).min(31);
-    let factor = 1u64.checked_shl(shift).unwrap_or(u64::MAX);
-    let grown = u64::from(cfg.backoff_base_millis).saturating_mul(factor);
-    grown.min(u64::from(cfg.backoff_max_millis))
+    let policy = retry_policy(cfg);
+    let delay = policy.backoff_millis(attempt);
+    debug_assert!(
+        delay <= u64::from(cfg.backoff_max_millis),
+        "the retry authority's cap is the pool policy's cap"
+    );
+    delay
 }
 
 // ── the public pool handle (single std::sync::Mutex over the core) ─────────

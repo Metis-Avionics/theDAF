@@ -15,7 +15,7 @@
 
 [spec]
 name = "theDAF"
-version = "0.3.3"
+version = "0.3.4"
 kind = "data-access-facade"
 status = "architectural-revision"
 
@@ -210,7 +210,7 @@ p = "thesix::StrictPolicy"
 
 [crypto]
 crate = "daf-crypto"
-version = "0.3.3"
+version = "0.3.4"
 single_surface = true
 c_abi_marshalling_only_in_daf_ffi = true
 messaging_canonicalization = "daf_crypto::sealed_canonical_bytes"
@@ -251,7 +251,7 @@ proof = "crates/daf-crypto/tests/envelope.rs: sealed_record_json_codec_round_tri
 
 [daf_six]
 crate = "daf-six"
-version = "0.3.3"
+version = "0.3.4"
 reexport_only_no_moves = true
 surface = "Generation | DafCache | DafCacheValue | cache_context | native_cache | DafCacheExt | MokaCache | CacheError+From<thesix::CacheError>"
 consumer = "mitred-graph (optional path dep behind the daf-six feature)"
@@ -304,7 +304,7 @@ proof = "crates/daf-agents/tests/agents.rs: noop_tool_runs_through_the_builder r
 
 [tls]
 crate_owner = "daf-http (profiles, termination) | daf-crypto (certificate material, InternalCa) | daf-messaging (fabric seam)"
-version = "0.3.3"
+version = "0.3.4"
 # Exact pins — the TLS semantics live entirely in the pinned upstream. All on
 # the STABLE line: rustls 0.24 is still 0.24.0-dev.3 and is deliberately not
 # taken (the semantics the profiles need — hybrid X25519MLKEM768 kx,
@@ -403,7 +403,7 @@ proof = "crates/daf-messaging/src/transport.rs: loom_decision (module-doc compil
 
 [workers]
 crate_owner = "daf-messaging::worker"
-version = "0.3.3"
+version = "0.3.4"
 # The platform ruling, held as a contract clause: daf-messaging is the job
 # substrate wherever the Node app would ALSO have run background workers.
 substrate_rule = "api/src/schedules → schedule.<name> | flows.ts async ops → flow.<operation> | mailer queue → mail.send | export/bulk → export.<shard>"
@@ -414,9 +414,9 @@ export_map = "export/bulk fan-out = one export.<shard> envelope per shard; fan-i
 inbox_outbox = "at-least-once delivery with idempotent consume keyed (producer, job_id) — the DedupeKey derived from the envelope meta (JobMeta::dedupe_key), one authority"
 body_at_rest = "sealed: the queue stores JobEnvelope with a daf-crypto SealedEntry body (ML-KEM→AEAD); the routing meta is chained INTO the seal (JobMeta::chain_bytes, attempts-free); open only at claim with the node keyring; drain residue is sealed"
 deadline_field = "JobDeadline unix-seconds validated NOW (nonzero shape, inclusive is_past); NIS2/CER horizons for report-type jobs arrive later as consumer policy on the same field"
-retry = "transient/timed-out failures retry with bounded exponential backoff (base·2^(attempt-1) capped at backoff_max), attempt budget max_attempts then dead-letter"
+retry = "transient/timed-out failures retry with bounded exponential backoff delegated to the daf-resilience RetryPolicy authority (base · factor^(attempt-1) capped at backoff_max — byte-identical on the pool's bound space, proven against the archived computation), attempt budget max_attempts then dead-letter"
 dead_letter = "terminal/deadline-passed/attempts-exhausted → worker.dead-letter (reserved lane) with the SEALED payload preserved verbatim + loud WorkerEvent::JobDeadLettered; retention is bounded (oldest yields loudly)"
-breaker = "per-worker rung ladder: threshold-consecutive transient failures → open (no claims) → probe window → half-open ONE probe → success recovers loudly / failure falls back open; payload faults never feed the ladder"
+breaker = "per-worker rung ladder — a loud worker-named view over daf-resilience's CircuitBreaker (ONE transition-machine authority, [resilience]): threshold-consecutive transient failures → open (no claims) → probe window → half-open ONE probe → success recovers loudly / failure falls back open; the failure classification is the resilience RetryClass taxonomy (payload faults never feed the ladder by class)"
 timeout_typed = "the runner applies job_timeout_millis per attempt; a timeout is JobFailure::TimedOut (transient semantics) and re-enters the same bounded ladder"
 worker_trait = "async object-safe Worker: name() + topics() + handle(&SealedJob, &WorkerCx); registry grammar-checks names/topics and rejects duplicate/reserved topics at BUILD time"
 pool_policy = "policy-sized config, NO Default: max_concurrent_jobs, max_queue_depth, backoff, breaker thresholds, retention budgets are operator decisions — validate() fails them closed"
@@ -452,7 +452,10 @@ proof = "crates/daf-messaging/tests/worker_envelope.rs: deadline_field_is_valida
 
 [[gates.binding]]
 clause = "workers.retry_backoff"
-proof = "crates/daf-messaging/tests/worker_pool.rs: transient_failures_retry_with_bounded_backoff_then_dead_letter"
+# Re-pointed at the resilience authority (0.3.4: the worker delegates the
+# backoff NUMBER to the daf-resilience RetryPolicy — the worker's own
+# behavioral proofs ride the [resilience] worker_*_delegation rows).
+proof = "crates/daf-resilience/tests/retry.rs: backoff_matches_the_worker_reference_byte_for_byte + backoff_is_bounded_and_overflow_checked_for_every_attempt"
 
 [[gates.binding]]
 clause = "workers.dead_letter"
@@ -460,7 +463,10 @@ proof = "crates/daf-messaging/tests/worker_pool.rs: terminal_failures_dead_lette
 
 [[gates.binding]]
 clause = "workers.breaker_ladder"
-proof = "crates/daf-messaging/tests/worker_pool.rs: the_breaker_ladder_opens_probes_and_recovers_loudly + a_failing_probe_falls_back_to_open"
+# Re-pointed at the resilience authority (0.3.4: the ladder is the worker's
+# loud view over the shared CircuitBreaker — the worker's own behavioral
+# proofs ride the [resilience] worker_*_delegation rows).
+proof = "crates/daf-resilience/tests/breaker.rs: breaker_transitions_match_the_loud_table + a_failing_probe_falls_back_to_open_with_a_restarted_window + the_half_open_grants_single_probe_concurrently"
 
 [[gates.binding]]
 clause = "workers.timeout_typed"
@@ -493,3 +499,114 @@ proof = "crates/daf-messaging/src/worker/loom_model.rs: pool_state_machine_prese
 [[gates.binding]]
 clause = "workers.soak"
 proof = "crates/daf-messaging/tests/worker_runner.rs: soak_worker_storm_bounded_and_flag_gated"
+
+# ---------------------------------------------------------------------------
+# Resilience primitives — the ONE authority per concept (0.3.4, the leaky-
+# bucket/backoff/circuit-breaker wave): daf-resilience is the tokio-free
+# sync core the worker ladder, the future router rung-ladder, the agents'
+# retry sizing, and the directus-rs rate-limiter port consume.
+# ---------------------------------------------------------------------------
+
+[resilience]
+crate = "daf-resilience"
+version = "0.1.0"
+tokio_free_core = true
+sync_only = true
+forbid_unsafe = true
+policy_sized_no_default = true
+injected_clocks = "every primitive reads time only through clock::Clock (MonotonicClock in production; FrozenClock drives the deterministic synthetic timelines) — no primitive reads ambient time"
+one_authority = "crates/daf-resilience: bucket = LeakyBucket (steady leak) | retry = RetryPolicy + RetryClass | breaker = CircuitBreaker — daf-messaging's worker ladder/backoff delegate to it; no second implementation may appear"
+bucket = "LeakyBucket { capacity, leak_ms_per_token, clock }: burst = capacity, steady-state leak (one token of usage per leak_ms_per_token ms, integer-exact anchor), ops try_acquire (unit) / acquire_at (batch weights) / available (grantable allowance); invariants proptest-pinned: allowance never negative, never over capacity, monotone leak under a monotone clock, weight > capacity is the loud-typed BucketError::BucketOverflow"
+bucket_zero_forms = "capacity = 0 or leak_ms_per_token = 0 are typed loud refusals (BucketConfigError::Capacity/LeakRate); the unsigned types make negative policies unrepresentable — the zero form IS the negative-lane failure"
+token_bucket_feature = "feature `token-bucket` — the ONLY semantics the steady leak cannot express that the directus fork's limiter NEEDS: the fixed-window counter (points/duration), lazy window anchor at the first hit, FULL reset at expiry, still-recorded rejected consumes"
+directus_limiter_mapping = "probed 2026-12-15: api/src/rate-limiter.ts builds rate-limiter-flexible 7.2.0; RateLimiterMemory + MemoryStorage is a FIXED-WINDOW counter (incrby adds then rejects at points, record expires a full duration after the first hit and resets completely — there is no steady leak in the store), rejection surfaces msBeforeNext; the middleware turns it into Retry-After + HitRateLimitError{limit,reset} and the WS controller into REQUESTS_EXCEEDED retry_after — mapping: points → TokenBucket::points, duration(s) → window_ms, consume(k,w) → try_acquire_weighted_at(w), remainingPoints → AcquireOutcome.remaining, msBeforeNext → retry_after_ms/window_reset_ms; ONE owned deviation: a weight over points is the typed BucketOverflow here where the fork record-and-rejects (directus lanes only consume 1). LeakyBucket stays the steady-rate default surface"
+retry = "RetryPolicy { base_millis, factor, cap_millis, max_attempts, deadline_unix_seconds }: bounded, overflow-checked, saturating exponential backoff (backoff_millis(attempt), attempt 1-based consumed count), decide() = Retry{delay} | Exhausted | DeadlineExceeded — the DEADLINE is the consumer-supplied NIS2/CER horizon honored as a hard stop BEFORE the budget; the policy never invents one"
+worker_backoff_delegation = "daf-messaging's pool backoff delegates the NUMBER to RetryPolicy::backoff_millis (factor = EXPONENTIAL_FACTOR = classic doubling); byte-identical on the pool's bound space against the archived base·2^(attempt-1)-capped computation; the pool keeps its AttemptsExhausted/dead-letter event semantics (parity-belted against policy.decide)"
+retry_class = "RetryClass trait: failures classify to Transient | Terminal | DeadlineExceeded — the ONE taxonomy retries AND breakers key on; JobFailure (the worker's) implements it; payload faults never feed a breaker AS A CONSEQUENCE of the class"
+deterministic_jitter = "seeded SplitMix64 — the suite's ONLY randomness convention (golden vectors pinned; non-cryptographic by design, documented); jittered_delay lengthens by at most +50%, never shortens; same seed → same delays"
+breaker = "CircuitBreaker Closed→Open→HalfOpen: consecutive transient failures open the rung's probe window (the worker cool-down shape), the loud Opened fires at the threshold (or a half-open probe falling forward); Open refuses until the window; HALF-OPEN grants EXACTLY ONE probe; probe success recovers loudly / failure falls back open with the window RESTARTED; every transition is a BreakerEvent (Opened/Probing/Recovered) carrying its timestamp on the injected clock"
+worker_breaker_delegation = "daf-messaging's BreakerLadder is a thin loud view (worker-named WorkerEvent mapping + pool-time injection + policy parity belts) over the shared machine — its public shape and behavior unchanged; the worker's own breaker tests remain the byte-identity spec (they pass unchanged)"
+loud_transitions = true
+half_open_single_probe = true
+loom = "feature `loom` — the breaker transition machine under every interleaving (claims racing the window, racers for the one probe, single-probe invariant): `cargo test -p daf-resilience --features loom loom_model`; cfg-gated, default off (loom's compile-time 5-thread budget documented in the model)"
+proptest = "boundaries: bucket storm invariants (allowance shape, monotone leak, exact fraction, overflow loudness, refusals free), backoff bounds/overflow under arbitrary policies, worker byte-identity, deadline hard stops, SplitMix64 determinism, jitter bounds — negative configs typed loud"
+soak = "DAF_RESILIENCE_SOAK=1 flag-gated bounded acquire/leak + breaker-flip storm, seeded and reproducible (default off)"
+consumer_map = "docs/daf-resilience-consumer-map.md — directus-rs: core rate-limiter port (REQUESTS_EXCEEDED semantics) → TokenBucket (feature) | agents/worker retries → RetryPolicy (+ RetryClass) | router/worker breakers → CircuitBreaker"
+publish_order = "the resilience leaf publishes FIRST alongside daf-crypto (no sibling dependencies; every daf-* consumer follows) — scripts/publish_crates_io.sh"
+pot_note = "zero-debt modulo the POT checker's known rule-1 false positive (the #![forbid(unsafe_code)] attribute line itself — the text matcher flags the word, not an unsafe block; the class is noted, the attribute is not removed)"
+
+[[gates.binding]]
+clause = "resilience.bucket_invariants"
+proof = "crates/daf-resilience/tests/bucket.rs: a_monotone_clock_never_grows_the_usage_level + weight_over_capacity_is_a_typed_bucket_overflow + drained_refusals_consume_nothing + the_subtoken_fraction_is_exact_under_arbitrary_intervals + bucket_semantics_are_pinned_golden"
+
+[[gates.binding]]
+clause = "resilience.bucket_zero_forms"
+proof = "crates/daf-resilience/tests/bucket.rs: zero_policies_are_typed_refusals"
+
+[[gates.binding]]
+clause = "resilience.backoff_bounds"
+proof = "crates/daf-resilience/tests/retry.rs: backoff_is_bounded_and_overflow_checked_for_every_attempt + backoff_sequences_grow_monotonically_for_growth_factors"
+
+[[gates.binding]]
+clause = "resilience.worker_backoff_byte_identity"
+proof = "crates/daf-resilience/tests/retry.rs: backoff_matches_the_worker_reference_byte_for_byte"
+
+[[gates.binding]]
+clause = "resilience.deadline_stops"
+proof = "crates/daf-resilience/tests/retry.rs: the_deadline_is_a_hard_stop_before_the_budget + the_ladder_walks_retry_then_exhaustion_then_horizon"
+
+[[gates.binding]]
+clause = "resilience.determinism_seeds"
+proof = "crates/daf-resilience/tests/retry.rs: splitmix64_streams_are_deterministic_per_seed + jittered_delays_only_lengthen_within_half_and_repeat_per_seed + splitmix64_golden_sequences_are_pinned"
+
+[[gates.binding]]
+clause = "resilience.fail_closed_configs"
+proof = "crates/daf-resilience/tests/retry.rs: invalid_retry_policies_fail_closed_typed"
+
+[[gates.binding]]
+clause = "resilience.breaker_transition_table"
+proof = "crates/daf-resilience/tests/breaker.rs: breaker_transitions_match_the_loud_table + a_failing_probe_falls_back_to_open_with_a_restarted_window"
+
+[[gates.binding]]
+clause = "resilience.half_open_single_probe"
+proof = "crates/daf-resilience/tests/breaker.rs: the_half_open_grants_single_probe_concurrently"
+
+[[gates.binding]]
+clause = "resilience.loud_recovery"
+proof = "crates/daf-resilience/tests/breaker.rs: loud_events_carry_their_timestamps"
+
+[[gates.binding]]
+clause = "resilience.payload_faults_never_feed"
+proof = "crates/daf-resilience/tests/breaker.rs: payload_faults_never_feed_the_breaker"
+
+[[gates.binding]]
+clause = "resilience.breaker_fail_closed_configs"
+proof = "crates/daf-resilience/tests/breaker.rs: zero_policies_are_typed_refusals"
+
+[[gates.binding]]
+clause = "resilience.breaker_loom"
+proof = "crates/daf-resilience/src/loom_model.rs: breaker_transition_table_under_every_interleaving"
+
+[[gates.binding]]
+clause = "resilience.token_bucket_mapping"
+proof = "crates/daf-resilience/tests/token_bucket.rs: token_bucket_matches_the_fork_limiter_semantics + rejected_overconsumption_still_records_parity + retry_after_maps_ms_before_next"
+
+[[gates.binding]]
+clause = "resilience.token_bucket_feature_gated"
+proof = "crates/daf-resilience/Cargo.toml: the token-bucket feature is opt-in (the default surface stays the steady-leak LeakyBucket) — the tests compile only under --features token-bucket"
+
+[[gates.binding]]
+clause = "resilience.soak"
+proof = "crates/daf-resilience/tests/soak.rs: soak_resilience_storm_bounded_and_flag_gated"
+
+[[gates.binding]]
+clause = "resilience.worker_breaker_delegation"
+proof = "crates/daf-messaging/tests/worker_pool.rs: the_breaker_ladder_opens_probes_and_recovers_loudly + a_failing_probe_falls_back_to_open"
+
+[[gates.binding]]
+clause = "resilience.worker_retry_delegation"
+proof = "crates/daf-messaging/tests/worker_pool.rs: transient_failures_retry_with_bounded_backoff_then_dead_letter"
+
+[[gates.binding]]
+clause = "resilience.worker_class_delegation"
+proof = "crates/daf-messaging/tests/worker_pool.rs: terminal_failures_dead_letter_immediately_without_breaker_feed"

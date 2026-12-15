@@ -2,6 +2,63 @@
 
 ## Project: Data Access Factory (DAF)
 
+### Current State (2026-12-15, resilience-primitives wave — bucket/retry/breaker authority)
+
+`feat/platform-w0-recovery` + this wave: the user directive — **leaky-bucket
+token algorithms, exponential backoff + retries, and circuit breakers are
+theDAF primitives** — landed as `crates/daf-resilience` (0.1.0, tokio-free
+sync core, `#![forbid(unsafe_code)]`, policy-sized configs with no
+`Default`, injected clocks), ONE authority per concept, and
+daf-messaging's worker substrate was refactored to DELEGATE to it (single
+authority; the worker's own tests are the byte-identity spec and pass
+unchanged). Uniform workspace bump **0.3.3 → 0.3.4** (the established
+`version.workspace = true` convention + the spec-sync machine check);
+`[resilience]` (version 0.1.0) joined `theDAF.toml` with 19 strict gate
+rows and a pytest machine-check class.
+
+* `bucket::LeakyBucket` — the steady-rate authority: burst = capacity,
+  integer-exact leak, `try_acquire`/`acquire_at(weight)`/`available()`,
+  loud-typed `BucketError::BucketOverflow`; proptest invariants (allowance
+  shape, monotone leak, exact fractions, free refusals).
+* `retry::RetryPolicy` + `RetryClass` — bounded overflow-checked backoff,
+  attempt budgets, consumer-supplied deadlines as hard stops
+  (`DeadlineExceeded` beats the budget), seeded SplitMix64 jitter (opt-in,
+  deterministic, ≤ +50%). The worker pool sizes a policy from its config
+  and delegates the backoff NUMBER — proven byte-identical to the archived
+  in-pool computation by a proptest against a verbatim reference.
+* `breaker::CircuitBreaker` — the FULL ladder (closed → open cool-down →
+  window → half-open ONE probe → loud recovery / loud fall-forward with a
+  restarted window), timestamped loud events, single classification
+  taxonomy feeding it; `BreakerLadder` is now a thin worker-named view
+  (mapping + pool-time injection + policy parity belts). Loom model under
+  every interleaving (`--features loom`, reserving loom's five-thread cap).
+* **The fork probe (what `limiter.ts` actually needs):** rate-limiter-
+  flexible 7.2.0's memory store is a FIXED-WINDOW counter (`points`/
+  `duration`, full reset at expiry, `msBeforeNext` → `Retry-After` /
+  `REQUESTS_EXCEEDED`) — NOT a leaky bucket. So the directus-rs rate-
+  limiter port consumes the feature-gated `token_bucket::TokenBucket`
+  (`--features token-bucket`), with the mapping + evidence pinned in
+  `[resilience].directus_limiter_mapping` and
+  `docs/daf-resilience-consumer-map.md`; the steady-leak `LeakyBucket`
+  stays the default surface for everything else.
+* Gates green: workspace check/clippy (default + all-features, `-D
+  warnings`), fmt, `cargo test --workspace` (205 default-features tests;
+  every pre-existing suite byte-identical; daf-resilience contributes 31
+  default / 37 with the feature gates), both loom models, the token-bucket
+  feature suite, the resilience soak (`DAF_RESILIENCE_SOAK=1`, seed-reproducible), `cargo
+  deny check` + `cargo machete` clean, pytest 227 → **231** (the
+  `[resilience]` machine check), POT zero-debt in the new crate modulo the
+  known rule-1 attribute-line false positive. One debug-belt correction
+  landed behavior-free: the inherited breaker assert (`count == threshold`)
+  was provably wrong past a threshold-1 opening — now pins the true
+  crossing invariant (no release-behavior change).
+* Next-agent notes: publish order moved `daf-resilience` to the FRONT of
+  `scripts/publish_crates_io.sh` (leaf-of-leaves; crates.io batching stays
+  owner-deferred); the router's rung-ladder and agents' retry sizing
+  should consume the same authorities (`docs/daf-resilience-consumer-map.md`
+  has the lanes); no pushes were made by this subagent (the orchestrator
+  pushes after the green report).
+
 ### Current State (2026-12-15, TLS/PQ fabric wave — TLS 1.3-only termination)
 
 `feat/platform-w0-recovery` + this wave: `daf-http` gains **TLS 1.3-only

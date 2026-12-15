@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "daf-algorithms"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "daf-core",
@@ -578,7 +578,7 @@ dependencies = [
 
 [[package]]
 name = "daf-application"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "daf-core"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "chrono",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "daf-crypto"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "daf-ffi"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "daf-algorithms",
  "daf-application",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "daf-http"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "axum",
  "daf-application",
@@ -663,10 +663,11 @@ dependencies = [
 
 [[package]]
 name = "daf-messaging"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "daf-crypto",
+ "daf-resilience",
  "loom",
  "proptest",
  "thesix",
@@ -676,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "daf-repository"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "async-trait",
  "daf-core",
@@ -686,15 +687,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "daf-resilience"
+version = "0.1.0"
+dependencies = [
+ "loom",
+ "proptest",
+ "thiserror",
+]
+
+[[package]]
 name = "daf-runtime"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "daf-six"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "daf-core",
  "thesix",

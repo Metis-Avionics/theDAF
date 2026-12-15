@@ -29,10 +29,16 @@ MAX_ATTEMPTS=20
 # `thesix =0.6.0` is the generation authority and the native PQC/cache
 # backend; publish it first (it lives in the sibling `../theSix` repo, not
 # this workspace). `daf-cache` is retired — the ladder is `thesix::CacheManager`.
-# `daf-crypto` precedes daf-core: daf-core 0.3.2 routes its SignedSubject /
-# cache signing through it. `daf-six` follows daf-core (pure façade over it);
-# `daf-agents` sits at the top of the graph and publishes last.
+# `daf-resilience` is the leaf-of-leaves (no sibling dependencies — bucket/
+# retry/breaker authorities; EVERY daf-* consumer follows it): it publishes
+# FIRST alongside daf-crypto (daf-crypto itself depends on the sibling
+# thesix, so the resilience leaf leads the batch). `daf-crypto` precedes
+# daf-core: daf-core 0.3.2+ routes its SignedSubject / cache signing through
+# it. `daf-six` follows daf-core (pure façade over it); `daf-agents` sits at
+# the top of the graph and publishes last.
+# crates.io batching remains owner-deferred (recorded in the CHANGELOG).
 CRATES=(
+  daf-resilience
   daf-crypto
   daf-core
   daf-six

@@ -33,9 +33,13 @@
 //! as daf-http's `PlaintextConnector`).
 //!
 //! **Module layout:** [`topic`] lanes, [`job`] identities/deadlines, [`envelope`]
-//! seal + codec, [`failure`] the failure taxonomy, [`hook`] the optional
+//! seal + codec, [`failure`] the failure taxonomy (classified through the
+//! daf-resilience `RetryClass` authority), [`hook`] the optional
 //! generation glue, [`registry`] the object-safe worker trait,
-//! [`breaker`] the rung ladder, [`pool`] the state machine + handle, and
+//! [`breaker`] the rung ladder (a loud worker-named view over
+//! `daf_resilience::CircuitBreaker` — the transition machine is ONE
+//! authority, `theDAF.toml [resilience]`), [`pool`] the state machine +
+//! handle (its backoff delegates to `daf_resilience::RetryPolicy`), and
 //! [`runner`] the bounded tokio execution with graceful drain.
 //!
 //! Loom note (testing discipline): [`pool::PoolCore`] is the

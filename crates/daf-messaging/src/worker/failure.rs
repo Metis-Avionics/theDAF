@@ -2,6 +2,11 @@
 //! failure handler keys on: `Transient`/`TimedOut` are retryable (bounded
 //! backoff, attempts cap), `Terminal` and `DeadlineExceeded` dead-letter
 //! immediately — a poisoned payload and a timed-out report are never re-run.
+//! The classification authority is daf-resilience's `RetryClass` (the
+//! `resilience_class()` mirror + the trait impl below): one taxonomy for
+//! retries AND breakers, payload faults never feeding a breaker by class.
+
+use daf_resilience::{FailureClass, RetryClass};
 
 /// The bounded cap on a failure reason string (kept in events/dead-letters).
 pub const FAILURE_REASON_MAX: usize = 256;
@@ -24,6 +29,47 @@ pub enum JobFailure {
         deadline_unix_seconds: u64,
         now_unix_seconds: u64,
     },
+}
+
+impl JobFailure {
+    /// The RETRY-AUTHORITY classification (daf-resilience's `RetryClass`):
+    /// `Transient | TimedOut` are the LADDER's transient lane (retryable
+    /// AND the only class a breaker consumes); `Terminal` and
+    /// `DeadlineExceeded` are payload/horizon faults — they dead-letter and
+    /// NEVER feed a breaker. One authority, mapped once.
+    pub fn resilience_class(&self) -> FailureClass {
+        debug_assert!(
+            matches!(
+                self,
+                JobFailure::Transient { .. }
+                    | JobFailure::TimedOut { .. }
+                    | JobFailure::Terminal { .. }
+                    | JobFailure::DeadlineExceeded { .. }
+            ),
+            "the class ladder covers every failure variant"
+        );
+        self.failure_class()
+    }
+}
+
+impl RetryClass for JobFailure {
+    fn failure_class(&self) -> FailureClass {
+        debug_assert!(
+            matches!(
+                self,
+                JobFailure::Transient { .. }
+                    | JobFailure::TimedOut { .. }
+                    | JobFailure::Terminal { .. }
+                    | JobFailure::DeadlineExceeded { .. }
+            ),
+            "the class ladder covers every failure variant"
+        );
+        match self {
+            JobFailure::Transient { .. } | JobFailure::TimedOut { .. } => FailureClass::Transient,
+            JobFailure::Terminal { .. } => FailureClass::Terminal,
+            JobFailure::DeadlineExceeded { .. } => FailureClass::DeadlineExceeded,
+        }
+    }
 }
 
 impl JobFailure {

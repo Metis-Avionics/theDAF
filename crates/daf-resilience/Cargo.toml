@@ -1,0 +1,36 @@
+[package]
+name = "daf-resilience"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Resilience primitives for the Data Access Factory (DAF)"
+repository.workspace = true
+keywords = ["resilience", "rate-limiting", "retry", "circuit-breaker"]
+categories = ["data-structures", "rust-patterns"]
+
+[dependencies]
+# Typed loud errors at every boundary. Workspace pin; this is the only
+# runtime dependency — the primitives are tokio-free (sync core; async glue
+# stays with the consumers), exactly the law daf-crypto holds.
+thiserror.workspace = true
+
+[dev-dependencies]
+# Testing discipline (program mandate): proptest at every boundary — bucket
+# drain/overflow, backoff sequences under arbitrary attempts, jitter
+# determinism, breaker transition coverage.
+proptest.workspace = true
+
+[dependencies.loom]
+version = "0.7"
+optional = true
+
+[features]
+# The fixed-window token bucket — exactly the semantics the directus fork's
+# rate limiter runs (probed: rate-limiter-flexible 7.2.0, see the module
+# docs). Gated so the DEFAULT surface stays the steady-leak `LeakyBucket`;
+# the directus-rs core rate-limiter port enables it.
+token-bucket = []
+# Loom model of the `CircuitBreaker` transition machine (off by default;
+# CI does not pay the exploration): `cargo test -p daf-resilience
+# --features loom loom_model`.
+loom = ["dep:loom"]

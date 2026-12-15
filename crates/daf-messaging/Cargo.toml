@@ -9,6 +9,11 @@ keywords = ["data-access", "messaging", "events"]
 
 [dependencies]
 daf-crypto.workspace = true
+# The resilience primitives: bucket/retry/breaker authorities — the worker's
+# breaker ladder and backoff computation delegate to them (single authority;
+# `theDAF.toml [resilience]`). Tokio-free core, sync — this crate's async
+# runner stays the consumer glue.
+daf-resilience.workspace = true
 thiserror = "2"
 # Object-safe async `Worker` trait (boxed futures); already a workspace pin.
 async-trait.workspace = true
