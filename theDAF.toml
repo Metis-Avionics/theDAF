@@ -296,3 +296,100 @@ proof = "crates/daf-agents/tests/agents.rs: rig_bridge_runs_a_daf_tool_through_t
 [[gates.binding]]
 clause = "agents.noop_reference_tool"
 proof = "crates/daf-agents/tests/agents.rs: noop_tool_runs_through_the_builder registers NoopTool via AgentBuilder::tool and runs it"
+
+# ---------------------------------------------------------------------------
+# TLS / post-quantum transport — daf-http termination + daf-messaging seam
+# (0.3.2, the CIA TLS wave)
+# ---------------------------------------------------------------------------
+
+[tls]
+crate_owner = "daf-http (profiles, termination) | daf-crypto (certificate material, InternalCa) | daf-messaging (fabric seam)"
+version = "0.3.2"
+# Exact pins — the TLS semantics live entirely in the pinned upstream. All on
+# the STABLE line: rustls 0.24 is still 0.24.0-dev.3 and is deliberately not
+# taken (the semantics the profiles need — hybrid X25519MLKEM768 kx,
+# SignatureScheme::ML_DSA_65 = 0x0905, webpki ML-DSA cert verification — ship
+# on 0.23.x with the aws-lc-rs backend).
+rustls_pin = "=0.23.49"
+aws_lc_rs_pin = "=1.20.0"
+rustls_pki_types_pin = "=1.16.0"
+rcgen_pin = "=0.14.12"
+tokio_rustls_pin = "=0.26.6"
+base64_pin = "=0.23.1"
+stable_line = true
+dev_pin_taken = false
+tls13_only = true
+tls12_feature_compiled_out = true
+hybrid_kx = "X25519MLKEM768"
+hybrid_first = true
+edge_cert_slot = "classical ECDSA (P-256) — browsers cannot validate ML-DSA certs"
+edge_client_auth = false
+alpn_placeholder = "daf-http/1"
+hsts = "max-age=63072000; includeSubDomains (no preload — the preload list is an operator action)"
+internal_mtls = true
+internal_suite = "ML-DSA-65 (FIPS-204)"
+client_cert_required = true
+cert_material_owner = "daf-crypto::identity (InternalCa issues ML-DSA-65 server/client identities; verify_issued_by checks suite pin + issuer/subject + validity + signature over the full TBS element)"
+transport_wiring_owner = "daf-http::tls (rustls configs only; certificate assembly never leaves daf-crypto)"
+fabric_seam = "daf-messaging TransportIdentity+EnvelopeIdentity=fabric::FabricProfile; daf-http MtlsConnector implements FabricConnector"
+canonical_bytes_unchanged = true
+aws_lc_rs_fips = false
+fips_deferral = "aws-lc-rs `fips` (BoringSSL FIPS module via Go+cmake) is a heavy separately-verified build on shared machines — deferred; the flip is a rustls/aws-lc-rs feature change, not a code change, and is recorded in the CHANGELOG notes"
+loom_gate = "compile-level decision: the connector seam is a straight-line blocking connect→handshake→channel with no shared mutable scheduling surface; documented in daf-messaging transport.rs and daf-http tls.rs module docs"
+soak = "DAF_TLS_SOAK=1 flag-gated bounded handshake storm (default off)"
+
+[[gates.binding]]
+clause = "tls.tls13_only"
+proof = "crates/daf-http/tests/tls.rs: tls12_client_hello_is_rejected_loudly"
+
+[[gates.binding]]
+clause = "tls.hybrid_first"
+proof = "crates/daf-http/tests/tls.rs: internal_mtls_handshake_completes_and_negotiates_hybrid_first + default_provider_leads_with_the_hybrid"
+
+[[gates.binding]]
+clause = "tls.internal_mtls"
+proof = "crates/daf-http/tests/tls.rs: internal_mtls_handshake_completes_and_negotiates_hybrid_first"
+
+[[gates.binding]]
+clause = "tls.client_cert_required"
+proof = "crates/daf-http/tests/tls.rs: client_without_a_certificate_fails_loudly + foreign_ca_client_fails_loudly"
+
+[[gates.binding]]
+clause = "tls.edge_cert_slot"
+proof = "crates/daf-http/tests/tls.rs: edge_slot_refuses_non_ecdsa_keys"
+
+[[gates.binding]]
+clause = "tls.edge_termination"
+proof = "crates/daf-http/tests/tls.rs: edge_termination_serves_the_axum_router_with_hsts_on_the_wire"
+
+[[gates.binding]]
+clause = "tls.hsts"
+proof = "crates/daf-http/tests/tls.rs: hsts_and_alpn_defaults_are_pinned + edge_termination_serves_the_axum_router_with_hsts_on_the_wire"
+
+[[gates.binding]]
+clause = "tls.ml_dsa_chain_verify"
+proof = "crates/daf-crypto/tests/identity.rs: internal_ca_issues_and_verifies_server_and_client + tampered_leaf_bytes_are_rejected_loud + tampered_signature_bit_is_rejected_loud + foreign_ca_chain_is_rejected_loud + wrong_suite_certificate_is_rejected_loud + expired_and_not_yet_valid_identities_are_rejected_typed"
+
+[[gates.binding]]
+clause = "tls.tamper_over_fabric"
+proof = "crates/daf-messaging/tests/secure_messaging.rs: tampered_signature_is_rejected_before_open + sealed_canonical_bytes_are_stable_under_the_seam"
+
+[[gates.binding]]
+clause = "tls.fabric_profile"
+proof = "crates/daf-messaging/tests/secure_messaging.rs: fabric_profile_pairs_the_envelope_with_a_transport_identity + plaintext_connector_reports_its_transport_honestly + plaintext_connector_refuses_empty_endpoints_and_names + fabric_profile_refuses_an_envelope_without_identity"
+
+[[gates.binding]]
+clause = "tls.fabric_connector_mtls"
+proof = "crates/daf-http/tests/tls.rs: fabric_connector_travels_over_mtls_and_reports_what_it_is + connector_refuses_foreign_profiles"
+
+[[gates.binding]]
+clause = "tls.identity_codec_proptest"
+proof = "crates/daf-crypto/tests/identity.rs: identity_bundle_round_trip_is_byte_stable + identity_rotation_keeps_the_record_fresh_material"
+
+[[gates.binding]]
+clause = "tls.soak"
+proof = "crates/daf-http/tests/tls.rs: soak_handshake_storm_bounded_and_flag_gated"
+
+[[gates.binding]]
+clause = "tls.loom_gate"
+proof = "crates/daf-messaging/src/transport.rs: loom_decision (module-doc compile gate — the seam is a straight-line blocking connect→handshake→channel with no shared mutable scheduling surface)"

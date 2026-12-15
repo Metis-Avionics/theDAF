@@ -2,6 +2,57 @@
 
 ## Project: Data Access Factory (DAF)
 
+### Current State (2026-12-15, TLS/PQ fabric wave — TLS 1.3-only termination)
+
+`feat/platform-w0-recovery` + this wave: `daf-http` gains **TLS 1.3-only
+termination** and `daf-crypto` gains the **ML-DSA-65 certificate/identity
+authority**, wired through the `daf-messaging` **fabric connector seam** — all
+on the pinned **stable** post-quantum stack (`rustls =0.23.49` with
+`prefer-post-quantum` + aws-lc-rs =1.20.0; **no dev pins** — rustls 0.24 is
+still dev.3 and everything the profiles need ships on 0.23.49). Evidence:
+
+* Edge profile: TLS 1.2 ClientHellos are rejected loudly
+  (`tls12_client_hello_is_rejected_loudly` — the `tls12` cargo feature is not
+  even compiled into the library build); hybrid `X25519MLKEM768` is negotiated
+  FIRST (`internal_mtls_handshake_completes_and_negotiates_hybrid_first`);
+  classical ECDSA public cert slot with a typed
+  `EdgeSlotClassicalOnly` refusal for anything else (browsers cannot validate
+  ML-DSA certs); ALPN placeholder `daf-http/1`; HSTS
+  `max-age=63072000; includeSubDomains` (no preload), applied via
+  `with_hsts(router)` and proven on the wire
+  (`edge_termination_serves_the_axum_router_with_hsts_on_the_wire`).
+* Internal profile: mTLS with **ML-DSA-65** from `daf_crypto::InternalCa`
+  (`daf-crypto` keeps certificate material assembly; `daf-http` keeps transport
+  wiring); client certificates REQUIRED — absence, foreign CA, same-DN
+  impostor and wrong-suite are all typed loud failures; `verify_issued_by`
+  pins suite/issuer/validity and verifies signatures over the **full TBS
+  element**.
+* Fabric seam: `daf-messaging` `FabricProfile` = `TransportIdentity` +
+  `EnvelopeIdentity`; `SecureMessaging::fabric_profile` pairs them; daf-http's
+  `MtlsConnector` implements `FabricConnector`. The canonical bytes
+  (`kem_ct ‖ aead_ct ‖ key_id ‖ version`) and send/receive are **unchanged** —
+  the pre-existing messaging round-trip/tamper tests pass byte-identically.
+* Testing discipline: proptest battery over arbitrary valid identities
+  (bundle round-trip byte-stability, rotation keeps the record), negative
+  suites (tamper/wrong-suite/foreign-CA/expired/malformed/bad-PKCS8 — all
+  typed, no panics), soak harness flag-gated (`DAF_TLS_SOAK=1`, bounded,
+  default off), loom compile-gate decision documented (straight-line blocking
+  connector; no scheduling surface to loom).
+* Governance: `theDAF.toml [tls]` (pin table + semantics slots + 14 strict
+  gate bindings) is machine-checked by the new
+  `tests/unit/test_architecture_contract.py` (contract version sync, proof
+  resolution, `fn` presence, pin-vs-manifest cross-check). FIPS posture
+  recorded as an owned deferral in `[tls].fips_deferral` + CHANGELOG Notes
+  (aws-lc FIPS module build needs Go+cmake; flip is a feature change).
+* Gates green this wave: workspace check/clippy(fmt pending commit) + tests
+  (Rust 137, pytest 225) + contract machine check; `cargo deny check` and
+  `cargo machete` re-run at commit time (see git log for the exact battery).
+
+Next agent notes: `cargo machete`/`cargo deny` binaries — if absent,
+`cargo install cargo-deny cargo-machete` before CI parity; theSix stays
+`=0.6.0` side-by-side (path `../theSix`); publishing cadence unchanged
+(owner's decision, token-gated).
+
 ### Current State (2026-11-14, cache tiers — L4 battery)
 
 The L4 rung's battery is landed (`tests/sled_cache_tests.rs`, stacked on the
