@@ -30,7 +30,30 @@ version = 2
 # the current lock clean.
 yanked = "warn"
 # Append entries only in the four-field form documented in the header.
-ignore = []
+#   An advisory without a complete disposition must not be ignored — an
+#   exception is an owned decision, not noise suppression.
+ignore = [
+    # Decision-of-record — RUSTSEC-2026-0543, 2026-12-15 (the supply-chain
+    # green-block heal, PR #57):
+    # An advisory of MAINTENANCE STATUS, not of code. The chrono advisory
+    # (https://rustsec.org/advisories/RUSTSEC-2026-0543) names no vulnerable
+    # function and no exploit path, and its affected-versions set is ALL
+    # versions (the advisory-db entry lists the affected range as unbounded,
+    # 0.4.45 included) — so no lock bump can clear it. That asymmetry is the
+    # whole reason this row exists while this same change instead CURED the
+    # three serde_json advisories by the 1.0.151 -> 1.0.157 lock bump: ignore
+    # was rejected there, each has a patch.
+    # TICKET (the cure): migrate the chrono surface off chrono to `jiff` (or
+    # `time`) — scope is exactly the usage grep proves today: `Utc::now()`
+    # reads and typed `DateTime<Utc>` fields in `daf-core` (EventRecord/
+    # MutationOutcome timestamps, tests/contract_tests.rs) and
+    # `daf-application` (src/lib.rs), serde feature. Entry point for the work:
+    # CHANGELOG [Unreleased] "the chrono unmaintained decision". The
+    # migration may be split across crates but must end with chrono absent
+    # from Cargo.lock and this row deleted — the row MUST NOT be silently
+    # rolled over past its reassess trigger.
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained-not-vulnerable: maintenance-status advisory, no vulnerable code path named and ALL versions affected so no bump exists | not-exploitable: theDAF's chrono surface is clock generation only — Utc::now() timestamps and typed DateTime<Utc> fields, no untrusted-input datetime parsing (grep-proven in daf-core/daf-application) | path: workspace-direct daf-core + daf-application (workspace chrono = { version = \"0.4\", features = [\"serde\"] }), transitive daf-http/axum; Cargo.lock:12 | reassess: jiff/time migration ticketed (above, CHANGELOG [Unreleased]) — re-review at the migration's landing or the 2027-03 quarterly supply-chain review, whichever first" },
+]
 
 [licenses]
 version = 2
