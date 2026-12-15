@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The supply-chain green-block heal, serde_json leg: lock bump 1.0.151 -> 1.0.157 clears all three advisories the gate proved — RUSTSEC-2026-0649 (RawValue-from-Map skips JSON validation, patched >=1.0.157), RUSTSEC-2026-0650 (untrusted-input stack overflow via "$serde_json::private::RawValue", patched >=1.0.157) and RUSTSEC-2026-0659 (bool map-key non-UTF-8 error message, patched >=1.0.156; 1.0.157 clears it). Lock-only, semver-compatible inside the "1" request; `cargo deny check` all four legs green.
+
 ### Added
 - The machete cure, full inventory: the 11 unused dependency declarations left in the brought-up tree dropped across daf-cache (serde, serde_json), daf-application (daf-algorithms, lru), daf-http (async-trait, tokio, serde, serde_json, thiserror), daf-ffi (async-trait, libc, thiserror) and daf-repository (serde_json, thiserror) — zero source/test references (grep + macro-name-proofed), lock pruned by the resolver; scoped checks for the five crates + deny all four legs green.
 - The machete cure: thiserror left unused in the brought-up daf-cache/daf-application manifests (zero source references, grep-proven) — the two workspace lines dropped, the lock pruned by the resolver; scoped -p daf-cache / -p daf-application checks green; deny advisories/bans/licenses/sources green.
