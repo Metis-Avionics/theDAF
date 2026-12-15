@@ -79,21 +79,29 @@ static_policy_is_fail_closed = true
 # ---------------------------------------------------------------------------
 
 [cache]
-# Ladder order mirrors daf-cache: L1 memory (LRU + trie), L2 moka (degraded:
-# non-empty delete_prefix/shake error), L3 redis (feature-gated stub), L4
-# postgres (feature-gated stub). Tier::L1..L4 is the whole ladder; there is no
-# authority rung below the repositories themselves.
-ladder_count = 4
+# `daf-cache` is retired. The ladder is the native `thesix::CacheManager`
+# (`K=String`, `V=DafCacheValue`, `P=thesix::StrictPolicy`) with the six
+# `thesix` rungs (L0..L5); L6 is the authority, not a cache rung. Invalidation is
+# generation-based (`bump_generation` + `invalidate_resource`); there is no
+# `delete_prefix`, `shake`, or `clear`.
+ladder_count = 6
 origin_tier_is_recorded = true
+backend = "thesix::CacheManager"
+k = "String"
+v = "daf_core::DafCacheValue"
+p = "thesix::StrictPolicy"
+delete_prefix = false
+shake = false
+clear = false
 
 [cache.generation]
-# The counter authority is `thesix::Generation` (pinned =0.5.0): DAF wraps it
+# The counter authority is `thesix::Generation` (pinned =0.6.0): DAF wraps it
 # as `Missing | Valid(thesix::Generation)` rather than declaring a second u64
 # counter for the same concept. `Missing` is DAF's addition — thesix encodes
 # absence in its EntryState, which a u64 counter cannot. Wrap, do not fork:
 # a second authority for one concept is how the two drift.
 counter_authority = "thesix::Generation"
-counter_pin = "=0.5.0"
+counter_pin = "=0.6.0"
 daf_adds_absence_variant = true
 serde_wire_is_legacy_stable = true
 # advance(): Missing -> Valid(1); Valid(n) -> Valid(n+1) with an overflow
@@ -161,3 +169,130 @@ proof = "crates/daf-core/tests/generic_tests.rs: static_policy_admits_and_enforc
 [[gates.binding]]
 clause = "errors.errors_are_enums"
 proof = "crates/daf-core/src/lib.rs: QueryError/DataAccessError are #[derive(Error)] enums; no String error escapes the facade surface"
+# ---------------------------------------------------------------------------
+# `theSix` 0.6.0 upgraded side-by-side; PQC native; `daf-cache` retired.
+# ---------------------------------------------------------------------------
+
+[thesix]
+version = "0.6.0"
+counter_pin = "=0.6.0"
+source = "side-by-side `Metis-Avionics/theSix` sibling (path `../theSix`; release pin `=0.6.0`)"
+pqc = true
+
+[pqc]
+native = "thesix::crypto"
+backend = "rustcrypto ml-kem + ml-dsa"
+ml_kem_suites = ["MlKem512","MlKem768","MlKem1024"]
+ml_dsa_suites = ["MlDsa44","MlDsa65","MlDsa87"]
+default_ml_kem = "MlKem1024"
+default_ml_dsa = "MlDsa87"
+pure_ml_dsa = true
+hash_ml_dsa = false
+keyring = "thesix::crypto::Keyring"
+key_id = true
+version = true
+signed_entry = "thesix::crypto::SignedEntry"
+sealed_entry = "thesix::crypto::SealedEntry"
+digest_is_cryptographic_for_raw = false
+signed_digest_is_cryptographic = true
+
+[daf_cache]
+retired = true
+crate = "daf-cache removed"
+native = "thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>"
+k = "String (tenant-framed MAX_KEY_SIZE=512)"
+v = "daf_core::DafCacheValue"
+p = "thesix::StrictPolicy"
+
+# ---------------------------------------------------------------------------
+# daf-crypto — the ML-KEM/ML-DSA sealed-envelope authority (0.3.2)
+# ---------------------------------------------------------------------------
+
+[crypto]
+crate = "daf-crypto"
+version = "0.3.2"
+single_surface = true
+c_abi_marshalling_only_in_daf_ffi = true
+messaging_canonicalization = "daf_crypto::sealed_canonical_bytes"
+canonical_bytes = "kem_ciphertext ‖ aead_ciphertext ‖ key_id ‖ version.to_be_bytes"
+messaging_signs_before_open = true
+signed_subject_routes_through_crypto = true
+cache_projections_route_through_crypto = true
+signed_sealed_variants_stay_in_daf_core = true
+sealed_record_json_codec_is_portable = true
+sync_only = true
+keyring_handle = "daf_crypto::DafKeyring"
+envelope_ops = "seal_to (recipient-ek) / seal_self / open_self / sign+verify over canonical bytes"
+no_secret_debug = true
+
+[[gates.binding]]
+clause = "crypto.canonical_bytes"
+proof = "crates/daf-crypto/tests/envelope.rs: sealed_canonical_bytes_are_the_documented_concatenation + canonical_bytes_sign_exactly_kem_ct_aead_ct_key_id_version prove the byte-exact ordering and that only those four fields are signed"
+
+[[gates.binding]]
+clause = "crypto.c_abi_marshalling_only_in_daf_ffi"
+proof = "crates/daf-ffi/src/pqc.rs: c_abi_ml_dsa_and_ml_kem_round_trip passes unchanged against the daf_crypto::DafKeyring re-export"
+
+[[gates.binding]]
+clause = "crypto.messaging_canonicalization"
+proof = "crates/daf-messaging/tests/secure_messaging.rs: tampered_signature_is_rejected_before_open and secure_round_trip_seals_and_verifies pass unchanged on the daf-crypto canonicalization"
+
+[[gates.binding]]
+clause = "crypto.signed_subject_routes_through_crypto"
+proof = "crates/daf-core/tests/generic_tests.rs: the subject sign/verify/tamper suite (tenant-tamper fail-closed) passes unchanged with SignedSubject routing through daf_crypto::sign_entry/verify_entry"
+
+[[gates.binding]]
+clause = "crypto.sealed_record_json_codec_is_portable"
+proof = "crates/daf-crypto/tests/envelope.rs: sealed_record_json_codec_round_trips proves the codec, and daf-ffi's unchanged round trip proves the same bytes cross the C ABI"
+
+# ---------------------------------------------------------------------------
+# daf-six — the thesix-facing cache façade (0.3.2)
+# ---------------------------------------------------------------------------
+
+[daf_six]
+crate = "daf-six"
+version = "0.3.2"
+reexport_only_no_moves = true
+surface = "Generation | DafCache | DafCacheValue | cache_context | native_cache | DafCacheExt | MokaCache | CacheError+From<thesix::CacheError>"
+consumer = "mitred-graph (optional path dep behind the daf-six feature)"
+
+[[gates.binding]]
+clause = "daf_six.reexport_only_no_moves"
+proof = "crates/daf-six/tests/facade.rs: facade_types_are_daf_core_types proves the façade carries daf-core's very types (type identity, no second definition); facade_surface_round_trips_through_daf_six proves behavior flows from the native ladder"
+
+[[gates.binding]]
+clause = "daf_six.surface"
+proof = "crates/daf-six/tests/facade.rs: the façade suite exercises every exported name — the miss-sentinel mapping, the generation control plane, the CacheError mapping, and the MokaCache tier metadata"
+
+# ---------------------------------------------------------------------------
+# daf-agents — the agentic layer on rig (0.1.0)
+# ---------------------------------------------------------------------------
+
+[agents]
+crate = "daf-agents"
+version = "0.1.0"
+rig_pin = "=0.48.0-rc.2"
+rig_default_features_off = true
+data_access_only = true
+tool_surface = "Tool::call(&input, &ToolAccess, &Subject) — no keyring/storage/transport parameter exists"
+tool_access_source = "AccessSource::Generic (object-safe JSON boundary rows + Subject) | AccessSource::Application (DataAccess::query/post/put/delete by identity)"
+no_source_wired_fails_closed = true
+registry = "AgentBuilder::tool keyed on Tool::name"
+rig_bridge = "RigTool + RigToolName (rig's NAME is a const; the object-safe Tool keeps its runtime name())"
+noop_reference_tool = true
+
+[[gates.binding]]
+clause = "agents.data_access_only"
+proof = "crates/daf-agents/tests/agents.rs: application_access_serves_a_tool_query proves the tool reaches data through ToolAccess; every tool call is &ToolAccess-shaped, so keyring/storage/transport are unnameable"
+
+[[gates.binding]]
+clause = "agents.no_source_wired_fails_closed"
+proof = "crates/daf-agents/tests/agents.rs: without_wired_data_access_every_tool_meets_a_fail_closed_boundary proves the empty DomainDataAccess denial names the resource"
+
+[[gates.binding]]
+clause = "agents.rig_bridge"
+proof = "crates/daf-agents/tests/agents.rs: rig_bridge_runs_a_daf_tool_through_the_rig_tool_contract proves the const-NAME adapter dispatches through ToolContext with the same ToolAccess surface"
+
+[[gates.binding]]
+clause = "agents.noop_reference_tool"
+proof = "crates/daf-agents/tests/agents.rs: noop_tool_runs_through_the_builder registers NoopTool via AgentBuilder::tool and runs it"

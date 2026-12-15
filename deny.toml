@@ -30,7 +30,9 @@ version = 2
 # the current lock clean.
 yanked = "warn"
 # Append entries only in the four-field form documented in the header.
-ignore = []
+ignore = [
+    { id = "RUSTSEC-2026-0543", reason = "unmaintained: no safe upgrade available | not-exploitable: chrono is used only for Utc::now() wall-clock timestamps, never for parsing or formatting untrusted date strings | path: chrono 0.4.45 -> daf-core, daf-application, daf-http, daf-ffi, daf-repository | reassess: replace chrono with jiff/time in a 0.4 breaking release" },
+]
 
 [licenses]
 version = 2

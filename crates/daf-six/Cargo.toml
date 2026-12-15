@@ -1,0 +1,15 @@
+[package]
+name = "daf-six"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thesix-facing cache façade the Data Access Factory exposes to consumers"
+repository.workspace = true
+keywords = ["data-access", "cache", "facade"]
+
+[dependencies]
+daf-core.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+thesix.workspace = true

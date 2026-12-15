@@ -16,7 +16,7 @@ pub use access::{
     subject_json_key, typed_access_row,
 };
 pub use authorized::PolicyAccess;
-pub use authorizer::{PolicyTable, StaticPolicyAuthorizer};
+pub use authorizer::{PolicyTable, SignedPolicyAuthorizer, StaticPolicyAuthorizer};
 pub use contracts::{MutationDomain, QueryDomain};
 pub use policy::{AdmissionMode, ResourcePolicy};
-pub use types::{MutationContext, MutationInfo, QueryInfo, Subject};
+pub use types::{MutationContext, MutationInfo, QueryInfo, SignedSubject, Subject};

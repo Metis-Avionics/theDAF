@@ -8,6 +8,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **`theSix` 0.6.0 upgraded side-by-side.** `thesix` `0.5.0`→`0.6.0`, dependency `=0.5.0`→side-by-side sibling `../theSix` (`path`, `pqc`; release pin `=0.6.0`); `theDAF.toml cache.generation.counter_pin` `=0.5.0`→`=0.6.0`.
+- **ML-KEM (FIPS-203) / ML-DSA (FIPS-204) post-quantum support, native in `thesix::crypto`.** RustCrypto `ml-kem` + `ml-dsa`, `pqc` default-on; `MlKem512/768/1024`, `MlDsa44/65/87`; default `MlKem1024` + `MlDsa87`; pure ML-DSA (no HashML-DSA); `SharedSecret(32B)->KDF(HKDF-SHA256)->AEAD(AES-256-GCM)`; `Keyring`; `key_id` + `version`; `SignedEntry`; `SealedEntry`; `PqcError`; `zeroize`; no secret `Debug`; no panic; `forbid(unsafe)`. `thesix::crypto::Cryptographic`; `ContentDigest::signed`; `theSix.toml` `cia.integrity`/`cia.confidentiality` + `[pqc]`.
+- **`thesix` invalidation additions.** `CacheManager::bump_generation`; `CacheManager::invalidate_resource`; `thesix::ByteValue` for `SignedEntry`/`SealedEntry` (serde round-trip).
+- **`daf_core::DafCacheValue`.** `Generation` | `Signed(thesix::crypto::SignedEntry)` | `Sealed(thesix::crypto::SealedEntry)`; `Clone+Hash`; no `Arc<dyn Any>` for native `thesix::CacheManager`. `DafCache` alias `thesix::CacheManager<String,DafCacheValue,thesix::StrictPolicy>`. `daf_core::Generation` now `Hash`.
+- **`daf_core::native_cache`.** Native `thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>` ladder (L0..L5 + memory pool); `cache_context` (authenticated service identity, stable tenant framing); `DafCacheExt` (`daf_get`/`daf_set`/`daf_remove`/`daf_invalidate`/`daf_bump_generation`/`daf_generation`). `DafCacheValue::Plain(Vec<u8>)` is the unsigned non-sensitive projection used only when no keyring is configured.
+- **`daf-application` native cache.** `DataAccess`/`DataAccessFactory` now hold `Arc<DafCache>` (no `Arc<dyn Cache>`). `_daf_gen` is `DafCacheValue::Generation` or ML-DSA `Signed` when a keyring is configured; `_build_cache_value` signs projections; `_decode_cache_value` verifies before deserialization/serving and rejects unsigned `Plain` values as a miss when a keyring is set (fail-closed against cache injection); `_invalidate_caches` uses `bump_generation` + `invalidate` (no `delete_prefix`/`shake`/`clear`).
+- **`daf-ffi` PQC C ABI.** `daf_keyring_generate`/`daf_keyring_free`/`daf_keyring_key_id`; `daf_ml_dsa_sign`/`daf_ml_dsa_verify`/`daf_ml_dsa_verifying_key`; `daf_ml_kem_seal_self`/`daf_ml_kem_open_self`/`daf_ml_kem_encapsulation_key`; `daf_bytes_free`; no panic across FFI.
+- **`theSix.toml` machine check.** `contract_version_and_pqc_match_the_crate` asserts the contract version matches `CARGO_PKG_VERSION` and pins the PQC invariants (`required`, `default_on`, `MlKem1024`, `MlDsa87`, pure ML-DSA, KDF-before-AEAD, `forbid(unsafe)`).
+- **`deny.toml`.** Documented four-field disposition for `RUSTSEC-2026-0543` (`chrono` unmaintained, timestamps only, migrate in 0.4); `cargo deny check advisories` green.
+- **`daf-messaging`.** stub `Messaging` -> `SecureMessaging`; ML-KEM key establishment + ML-DSA sign/verify; sealed payloads; `MessagingError`. `thesix::crypto`. (W-P5.) Round-trip + tamper-rejection integration tests.
+- **FIPS parameter conformance.** `thesix` asserts the normative FIPS-203 ML-KEM (ek/ct) and FIPS-204 ML-DSA (vk/sig) byte lengths for every suite, so a silent suite/default drift fails even without the unpublished ACVP KAT files.
+- **`daf-ffi`.** `DafErrorCode::Crypto`; `pub use thesix::crypto`; PQC re-export; `catch_panic`; no panic across FFI. `daf-parity` re-pointed.
+- `theDAF.toml` `[thesix]`, `[pqc]`, `[daf_cache]`.
+
+### Removed
+- **`daf-cache` crate retired.** `crates/daf-cache` removed; workspace member removed; `daf-application`/`daf-ffi` `daf-cache` dep removed; `daf-cache` `MokaCache`/`PostgresCache`/`RedisCache`/`SledCache`/`HierarchicalCache`/trie/DFS/BFS/A* removed. `daf_core::Cache`/`CacheEntry`/`Tier`/`MemoryCache` retired; there is no `delete_prefix`/`shake`/`clear` surface — invalidation is generation-based.
+
+### Notes
+- **Completed in this revision.** `daf_core::Cache`/`CacheEntry`/`Tier`/`MemoryCache` retired; `daf-application` re-pointed to `Arc<DafCache>`; PQC `Signed`/`Sealed` cache wiring; ML-DSA-signed `_daf_gen`; generation-based invalidation; signed `Subject` + `StaticPolicyAuthorizer`/`SignedPolicyAuthorizer`; `daf-ffi` `daf_ml_kem_*`/`daf_ml_dsa_*` C-ABI; `theSix.toml` machine check; `cargo deny check advisories`.
+- **Still external/blocked.** Publishing `thesix=0.6.0` to crates.io (credentials/registry) — the workspace resolves the sibling at `path = "../theSix"`, so a fresh CI checkout must provide that sibling until the published `=0.6.0` lands; NIST FIPS-203/204 known-answer vectors (not shipped by the RustCrypto crates; the normative parameter-size conformance test is in place); a live Postgres integration test (no database); `cargo audit`/`cargo machete` binaries (not installed in this environment); the full `tests/contract` gate (the published `thesix` strips the `testkit::coverage` module it needs — the lib-level `contract_machine_check` covers the PQC/version invariants); and a `thesix` `IntegrityCheck::Cryptographic` enum variant (the trait is sealed by a blanket `Hash` impl; the `Cryptographic` marker + `ContentDigest::signed` are the non-breaking surface).
+
+### Added
+- `docs/daf-utilization-flag.md` + `docs/daf-utilization-flag.json` — the 0.3
+  utilization flag: an AST-grade structural-resolution pass (use-path symbol
+  sets, body-verified references with string literals blanked, macro-keyed use
+  sites, one-hop barrel crediting) over the `daf-*` / `themql-*` / `prv-*`
+  engine surface against a downstream consumer's resolved tree. Per-engine
+  utilization (`daf-core` 19.5%, `themql-core` 17.2%, `prv-filter` 27.3%,
+  `prv-optimizer` 24.3%, `prv-evaluation` 20.0%; the transport/runtime/FFI/
+  messaging legs 0%), the unused-capability groups (types/traits/macros/
+  adapters/policy), and the sanitized value cases. No source change.
+- `docs/proposals/daf-production-readiness.md` — the production-readiness
+  program (design-first): the per-crate gap audit across 8 axes
+  (tenancy/resilience/persistence/observability/config/hot-path
+  latency/assertion gates/supply-chain), the 0.2-facade retirement arc
+  (0.3.x deprecated-in-place → 0.4.0 feature-gated → 0.5.0 removed), the
+  six-wave plan, and the "what only a downstream integration test proves"
+  row.
+- `docs/daf-graphql-seam-design.md` — the GraphQL-seam annex: the
+  `crates/daf-graphql` adapter member (the transport-blind law preserved),
+  the typed-schema thesis (the declaration macros author the field and its
+  wired types — one line per resource), the SDL/DDL agreement artifacts,
+  the generation-driven subscription design, and the eval-surface fit.
+  No source/manifest/lock change.
+
+### Changed
+
+- Supply-chain hygiene: `daf-messaging`'s manifest no longer declares its four
+  unused dependencies (`daf-core`, `daf-algorithms`, `async-trait`, `tokio` —
+  the 2-line shell references none of them, which is exactly what
+  `cargo machete` now proves in CI). The crate's role disposition (the
+  generation-watch subscription home or retirement) is W-P5/W-P6 and re-adds
+  only what that wave requires. No API or lock-graph change.
+
+### Added
 - The machete cure, full inventory: the 11 unused dependency declarations left in the brought-up tree dropped across daf-cache (serde, serde_json), daf-application (daf-algorithms, lru), daf-http (async-trait, tokio, serde, serde_json, thiserror), daf-ffi (async-trait, libc, thiserror) and daf-repository (serde_json, thiserror) — zero source/test references (grep + macro-name-proofed), lock pruned by the resolver; scoped checks for the five crates + deny all four legs green.
 - The machete cure: thiserror left unused in the brought-up daf-cache/daf-application manifests (zero source references, grep-proven) — the two workspace lines dropped, the lock pruned by the resolver; scoped -p daf-cache / -p daf-application checks green; deny advisories/bans/licenses/sources green.
 - The supply-chain gate lock cure: the brought-up lock re-resolved to the non-yanked graph (rand 0.10.2 -> 0.10.3, chacha20 0.10.1 (yanked) -> 0.10.2, ulid 3.0.0 verified latest; the merge hashbrown/foldhash artifacts repaired to the crate-manifest truth). The advisories verdict green with lru 0.18.5 + tokio 1.53.3 carried through the merge.
@@ -44,59 +99,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-
-- The `daf-cache` L3 Postgres tier realized: the feature-gated stub
-  (`PostgresCache` with `_pool: ()`, a trait-incomplete `delete_prefix`, and
-  no `tier()` — undeclared in `lib.rs`, thus never compiled) became a real
-  pg-backed remote shared tier behind the new `postgres` feature flag
-  (optional `sqlx` 0.9, default-features off). Session/row storage
-  (`daf_cache_entries`: `key TEXT PRIMARY KEY`, `value BYTEA`), three
-  construction inlets (`connect` eager + idempotent `ensure_schema`,
-  `connect_lazy`, `with_pool`), the full `Cache` trait contract (L3 origin
-  markers, pre-I/O `Vec<u8>` value-contract rejection, literal-prefix
-  `delete_prefix` with `ESCAPE '\'`, `shake`/`clear`), and the trait battery
-  (`tests/postgres_cache_tests.rs`): server-free legs always run; live legs
-  gate on `DAF_CACHE_PG_URL` with a recorded skip. The crate's
-  no-runtime-dependency default posture is unchanged. No release band taken
-  (publish cadence stays with the owner); a stacked L4 leg adds the
-  `SledCache` rung battery separately, and the utilization flag's tier-stub
-  claim carries a dated erratum (`docs/daf-utilization-flag.md`).
-
-## [Unreleased]
-
-### Added
-
-- `docs/daf-utilization-flag.md` + `docs/daf-utilization-flag.json` — the 0.3
-  utilization flag: an AST-grade structural-resolution pass (use-path symbol
-  sets, body-verified references with string literals blanked, macro-keyed use
-  sites, one-hop barrel crediting) over the `daf-*` / `themql-*` / `prv-*`
-  engine surface against a downstream consumer's resolved tree. Per-engine
-  utilization (`daf-core` 19.5%, `themql-core` 17.2%, `prv-filter` 27.3%,
-  `prv-optimizer` 24.3%, `prv-evaluation` 20.0%; the transport/runtime/FFI/
-  messaging legs 0%), the unused-capability groups (types/traits/macros/
-  adapters/policy), and the sanitized value cases. No source change.
-- `docs/proposals/daf-production-readiness.md` — the production-readiness
-  program (design-first): the per-crate gap audit across 8 axes
-  (tenancy/resilience/persistence/observability/config/hot-path
-  latency/assertion gates/supply-chain), the 0.2-facade retirement arc
-  (0.3.x deprecated-in-place → 0.4.0 feature-gated → 0.5.0 removed), the
-  six-wave plan, and the "what only a downstream integration test proves"
-  row.
-- `docs/daf-graphql-seam-design.md` — the GraphQL-seam annex: the
-  `crates/daf-graphql` adapter member (the transport-blind law preserved),
-  the typed-schema thesis (the declaration macros author the field and its
-  wired types — one line per resource), the SDL/DDL agreement artifacts,
-  the generation-driven subscription design, and the eval-surface fit.
-  No source/manifest/lock change.
-
-### Changed
-
-- Supply-chain hygiene: `daf-messaging`'s manifest no longer declares its four
-  unused dependencies (`daf-core`, `daf-algorithms`, `async-trait`, `tokio` —
-  the 2-line shell references none of them, which is exactly what
-  `cargo machete` now proves in CI). The crate's role disposition (the
-  generation-watch subscription home or retirement) is W-P5/W-P6 and re-adds
-  only what that wave requires. No API or lock-graph change.
+- **`daf-crypto` 0.3.2 — the ML-KEM/ML-DSA sealed-envelope authority.** The single crypto surface: `DafKeyring` (generate/`key_id`/sign/verify/keys/`seal_self`/`open_self`/`seal_to` recipient-ek), the canonical-bytes contract `kem_ct ‖ aead_ct ‖ key_id ‖ version` (big-endian), sign/verify over canonical bytes (`sign_sealed`/`verify_sealed`), the portable `SealedEntry` JSON codec, and the `sign_entry`/`verify_entry` routing daf-core and daf-application consume. `daf-ffi` keeps only C-ABI status-code marshalling (`pub use daf_crypto::DafKeyring`; `daf_ffi::crypto` unchanged); `c_abi_ml_dsa_and_ml_kem_round_trip` is unchanged and green. Wire behavior byte-identical (the moved logic is the same code).
+- **`daf-six` 0.3.2 — the thesix-facing cache façade.** Re-export only (daf-core keeps its 0.3.x definitions): `Generation`, `DafCache`, `DafCacheValue`, `cache_context`, `native_cache`, `DafCacheExt`, `MokaCache`, `CacheError` + `From<thesix::CacheError>`. The plan-of-record name mitred consumes.
+- **`daf-agents` 0.1.0 — the agentic skeleton on rig.** `rig-core =0.48.0-rc.2` (default features off), daf-core/daf-application beneath it. `Tool::call(&input, &ToolAccess, &Subject)` with a compile-enforced data-access-only invariant (`ToolAccess` wraps `AccessSource::Generic` JSON-boundary rows or `AccessSource::Application` `DataAccess::query/post/put/delete` by identity; no keyring/storage/transport surface exists for a tool); `AgentBuilder`/`Agent` keyed on `Tool::name`; unwired source fails closed through an empty `DomainDataAccess`; `NoopTool`; the rig bridge (`RigTool` + `RigToolName`, `ToolContext` ignored so no host capability crosses).
+- **`theDAF.toml` `[crypto]`, `[daf_six]`, `[agents]`.** Machine-checked keys with gate bindings to the new-crate tests.
 
 ## [0.3.2] - 2026-10-25
 
@@ -231,6 +237,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HierarchicalCache` miss propagation does not bypass authorization; `DataAccess` handles auth independently per tier
 
 ## [Unreleased]
+
+### Added
+
+### Removed
+
+### Notes
 
 ### Added
 

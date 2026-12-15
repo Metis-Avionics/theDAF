@@ -8,6 +8,9 @@ repository.workspace = true
 keywords = ["data-access", "repository", "cache"]
 
 [dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["postgres","runtime-tokio"] }
+moka = { version = "0.12", default-features = false, features = ["sync"] }
+daf-crypto.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
