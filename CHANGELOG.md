@@ -96,6 +96,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   2026-11-14 as the stacked recovery leg. No source or manifest change (the
   L4 rung body was already real-in-tree per the utilization-flag erratum).
 
+## [Unreleased]
+
+### Added
+- **`daf-crypto` 0.3.2 — the ML-KEM/ML-DSA sealed-envelope authority.** The single crypto surface: `DafKeyring` (generate/`key_id`/sign/verify/keys/`seal_self`/`open_self`/`seal_to` recipient-ek), the canonical-bytes contract `kem_ct ‖ aead_ct ‖ key_id ‖ version` (big-endian), sign/verify over canonical bytes (`sign_sealed`/`verify_sealed`), the portable `SealedEntry` JSON codec, and the `sign_entry`/`verify_entry` routing daf-core and daf-application consume. `daf-ffi` keeps only C-ABI status-code marshalling (`pub use daf_crypto::DafKeyring`; `daf_ffi::crypto` unchanged); `c_abi_ml_dsa_and_ml_kem_round_trip` is unchanged and green. Wire behavior byte-identical (the moved logic is the same code).
+- **`daf-six` 0.3.2 — the thesix-facing cache façade.** Re-export only (daf-core keeps its 0.3.x definitions): `Generation`, `DafCache`, `DafCacheValue`, `cache_context`, `native_cache`, `DafCacheExt`, `MokaCache`, `CacheError` + `From<thesix::CacheError>`. The plan-of-record name mitred consumes.
+- **`daf-agents` 0.1.0 — the agentic skeleton on rig.** `rig-core =0.48.0-rc.2` (default features off), daf-core/daf-application beneath it. `Tool::call(&input, &ToolAccess, &Subject)` with a compile-enforced data-access-only invariant (`ToolAccess` wraps `AccessSource::Generic` JSON-boundary rows or `AccessSource::Application` `DataAccess::query/post/put/delete` by identity; no keyring/storage/transport surface exists for a tool); `AgentBuilder`/`Agent` keyed on `Tool::name`; unwired source fails closed through an empty `DomainDataAccess`; `NoopTool`; the rig bridge (`RigTool` + `RigToolName`, `ToolContext` ignored so no host capability crosses).
+- **`theDAF.toml` `[crypto]`, `[daf_six]`, `[agents]`.** Machine-checked keys with gate bindings to the new-crate tests.
+
 ## [0.3.2] - 2026-10-25
 
 ### Changed
