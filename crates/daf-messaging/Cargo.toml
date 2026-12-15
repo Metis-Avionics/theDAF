@@ -8,5 +8,8 @@ repository.workspace = true
 keywords = ["data-access", "messaging", "events"]
 
 [dependencies]
-thesix.workspace = true
+daf-crypto.workspace = true
 thiserror = "2"
+
+[dev-dependencies]
+thesix.workspace = true

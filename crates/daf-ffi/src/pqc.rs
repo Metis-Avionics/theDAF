@@ -16,7 +16,8 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 use std::ffi::CStr;
-use std::os::raw::{c_char, c_int};use std::panic::{self, AssertUnwindSafe};
+use std::os::raw::{c_char, c_int};
+use std::panic::{self, AssertUnwindSafe};
 
 #[doc(inline)]
 pub use daf_crypto::DafKeyring;

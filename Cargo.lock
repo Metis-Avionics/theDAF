@@ -448,6 +448,7 @@ dependencies = [
 name = "daf-messaging"
 version = "0.3.2"
 dependencies = [
+ "daf-crypto",
  "thesix",
  "thiserror",
 ]

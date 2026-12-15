@@ -53,7 +53,10 @@ fn canonical_bytes_sign_exactly_kem_ct_aead_ct_key_id_version() {
     );
     // A change to any signed segment must move them.
     second.version = 8;
-    assert_ne!(sealed_canonical_bytes(&first), sealed_canonical_bytes(&second));
+    assert_ne!(
+        sealed_canonical_bytes(&first),
+        sealed_canonical_bytes(&second)
+    );
 }
 
 #[test]
@@ -71,13 +74,21 @@ fn keyring_round_trips_sign_verify_and_the_sealed_envelope() {
     // Tampering is rejected.
     let mut tampered = signature.clone();
     tampered[0] ^= 0xff;
-    assert!(matches!(keyring.verify(msg, &tampered), Err(PqcError::Verify)));
-    assert!(matches!(keyring.verify(b"other message", &signature), Err(PqcError::Verify)));
+    assert!(matches!(
+        keyring.verify(msg, &tampered),
+        Err(PqcError::Verify)
+    ));
+    assert!(matches!(
+        keyring.verify(b"other message", &signature),
+        Err(PqcError::Verify)
+    ));
 
     // Sign/verify over the canonical sealed bytes.
     let sealed = keyring.seal_self(msg).unwrap();
     let sealed_signature = keyring.sign_sealed(&sealed).unwrap();
-    keyring.verify_sealed(&sealed, "crypto-test", &sealed_signature).unwrap();
+    keyring
+        .verify_sealed(&sealed, "crypto-test", &sealed_signature)
+        .unwrap();
     let mut sealed_tampered = sealed_signature.clone();
     sealed_tampered[0] ^= 0xff;
     assert!(matches!(
@@ -108,8 +119,14 @@ fn envelope_free_functions_match_the_handle_methods() {
     // Tampering fails closed with the canonical bytes mismatch.
     let mut broken = sealed.clone();
     broken.aead_ciphertext[0] ^= 0xff;
-    assert!(matches!(verify_sealed(&keyring, &broken, "free-fn-test", &signature), Err(PqcError::Verify)));
-    assert!(matches!(verify_sealed(&keyring, &sealed, "unknown", &signature), Err(PqcError::UnknownKey)));
+    assert!(matches!(
+        verify_sealed(&keyring, &broken, "free-fn-test", &signature),
+        Err(PqcError::Verify)
+    ));
+    assert!(matches!(
+        verify_sealed(&keyring, &sealed, "unknown", &signature),
+        Err(PqcError::UnknownKey)
+    ));
 }
 
 #[test]
@@ -125,8 +142,14 @@ fn seal_to_recipient_ek_opens_only_with_the_recipient_keyring() {
     assert_eq!(sealed.key_id, "crypto-sender");
     assert_eq!(sealed.version, sender.version());
     // The recipient opens it; the sender cannot.
-    assert_eq!(recipient.open_self(&sealed).unwrap(), b"for recipient only".to_vec());
-    assert!(matches!(sender.open_self(&sealed), Err(PqcError::Aead | PqcError::InvalidKey)));
+    assert_eq!(
+        recipient.open_self(&sealed).unwrap(),
+        b"for recipient only".to_vec()
+    );
+    assert!(matches!(
+        sender.open_self(&sealed),
+        Err(PqcError::Aead | PqcError::InvalidKey)
+    ));
 }
 
 #[test]
@@ -151,9 +174,14 @@ fn sealed_record_json_codec_round_trips() {
 #[test]
 fn sign_entry_then_verify_entry_round_trips_and_fails_closed() {
     let keyring = Keyring::generate("entry-test").unwrap();
-    let entry =
-        sign_entry(&keyring, b"payload".to_vec(), b"key".to_vec(), 3, "tenant".to_string())
-            .unwrap();
+    let entry = sign_entry(
+        &keyring,
+        b"payload".to_vec(),
+        b"key".to_vec(),
+        3,
+        "tenant".to_string(),
+    )
+    .unwrap();
     assert_eq!(entry.generation, 3);
     assert_eq!(entry.tenant, "tenant");
     verify_entry(&keyring, &entry).unwrap();

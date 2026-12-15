@@ -30,8 +30,8 @@ pub mod envelope;
 pub mod keyring;
 
 pub use envelope::{
-    sealed_canonical_bytes, sealed_from_json, sealed_to_json, sign_entry, sign_sealed, verify_entry,
-    verify_sealed,
+    sealed_canonical_bytes, sealed_from_json, sealed_to_json, sign_entry, sign_sealed,
+    verify_entry, verify_sealed,
 };
 pub use keyring::{DafKeyring, KeyringGenerateError};
 
