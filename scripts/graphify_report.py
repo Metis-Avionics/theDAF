@@ -58,9 +58,10 @@ def main() -> int:
     data = json.loads(result.stdout)
     summary = data["summary"]
     collapsed = summary["directed_same_endpoint_collapsed_edges"]
+    bound = collapsed_bound(int(data["summary"]["node_count"]))
     print(f"directed_same_endpoint_collapsed_edges={collapsed}, "
           f"threshold={bound}")
-    bound = collapsed_bound(int(data["summary"]["node_count"]))
+    if collapsed > bound:
         print(
             f"FAIL: collapse {collapsed} exceeds scale-relative bound {bound}",
             file=sys.stderr,
