@@ -21,8 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command; docs.rs posture committed pre-batch: `[package.metadata.docs.rs]
   all-features = true` on every crate. daf-crypto decision recorded: its
   `aws-lc-rs` dependency is unconditional, so `aws-lc-sys` must build on docs.rs
-  for this crate either way — its docs.rs-aware build path (prebuilt
-  NASM/bindings) is the supported posture, and it builds green locally. The
+  for this crate either way. CORRECTION (verification pass, same day): aws-lc-sys
+  0.48.0's prebuilt-NASM path is Windows-only (`use_prebuilt_nasm` gates on
+  target_os == windows); on Linux the default build path is the CC builder with
+  pregenerated bindings (the local build ran "Building with: CC", no NASM, no
+  Go, bindgen not needed at build time) — which is precisely docs.rs's Linux
+  builder posture, verified green locally. Feasibility evidence recorded at
+  the daf-crypto manifest. The
   publish script records that docs quality does not block the batch timer and
   that a crate whose docs land after publication may be thin-patched (documented
   at its next version bump) since same-version republishing does not re-render.
