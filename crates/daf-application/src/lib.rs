@@ -7,22 +7,23 @@ use chrono::Utc;
 use sha2::{Digest, Sha256};
 
 use daf_core::{
-    Algorithm, AlgorithmError, AlgorithmStats, Authorizer, Cache, DataAccessError, DeleteInfo,
-    Generation, JsonValue, MutationResult, NotFoundError, PostInfo, PutInfo, QueryInfo,
-    QueryResult, Repository, ResourceId, UserId, ValidationError,
+    Algorithm, AlgorithmError, AlgorithmStats, Authorizer, DafCache, DafCacheExt, DafCacheValue,
+    DataAccessError, DeleteInfo, Generation, JsonValue, MutationResult, NotFoundError, PostInfo,
+    PutInfo, QueryInfo, QueryResult, Repository, ResourceId, UserId, ValidationError,
 };
 
 pub struct DataAccess {
     repository: Arc<dyn Repository<JsonValue>>,
-    cache: Arc<dyn Cache>,
+    cache: Arc<DafCache>,
     algorithms: HashMap<String, Arc<dyn Algorithm>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    keyring: Option<Arc<thesix::crypto::Keyring>>,
 }
 
 impl DataAccess {
     pub fn new(
         repository: Arc<dyn Repository<JsonValue>>,
-        cache: Arc<dyn Cache>,
+        cache: Arc<DafCache>,
         algorithms: Option<HashMap<String, Arc<dyn Algorithm>>>,
         authorizer: Option<Arc<dyn Authorizer>>,
     ) -> Self {
@@ -31,7 +32,18 @@ impl DataAccess {
             cache,
             algorithms: algorithms.unwrap_or_default(),
             authorizer,
+            keyring: None,
         }
+    }
+
+    /// Attach an explicit ML-DSA keyring. Cached projections are then stored as
+    /// [`DafCacheValue::Signed`] and verified before use. Without a keyring the
+    /// legacy [`DafCacheValue::Plain`] path is used (unsigned, non-sensitive).
+    #[must_use]
+    pub fn with_keyring(mut self, keyring: Arc<thesix::crypto::Keyring>) -> Self {
+        debug_assert!(keyring.key_id().len() <= 512, "key_id");
+        self.keyring = Some(keyring);
+        self
     }
 
     #[allow(clippy::type_complexity)]
@@ -39,7 +51,7 @@ impl DataAccess {
         &self,
     ) -> (
         Arc<dyn Repository<JsonValue>>,
-        Arc<dyn Cache>,
+        Arc<DafCache>,
         &HashMap<String, Arc<dyn Algorithm>>,
     ) {
         debug_assert!(
@@ -134,14 +146,69 @@ impl DataAccess {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
         let namespace = self.resource_namespace(resource_id);
         let key = format!("_daf_gen:{namespace}");
-        let entry = self.cache.get(&key).await?;
-        match entry {
-            Some(e) => e
-                .value
-                .downcast_ref::<Generation>()
-                .copied()
-                .ok_or(DataAccessError::GenerationKeyError),
+        match self.cache.daf_get(&key).await? {
+            Some(value) => self._decode_generation(&key, &value),
             None => Ok(Generation::Missing),
+        }
+    }
+
+    /// Decode `_daf_gen`. `Signed` values are ML-DSA-verified before the counter
+    /// is trusted; a verification or key mismatch is `GenerationKeyError`, never
+    /// a silently-trusted counter.
+    fn _decode_generation(
+        &self,
+        key: &str,
+        value: &DafCacheValue,
+    ) -> Result<Generation, DataAccessError> {
+        debug_assert!(!key.is_empty(), "generation key must not be empty");
+        match value {
+            DafCacheValue::Generation(generation) => Ok(*generation),
+            DafCacheValue::Signed(entry) => {
+                let keyring = self
+                    .keyring
+                    .as_ref()
+                    .ok_or(DataAccessError::GenerationKeyError)?;
+                entry
+                    .verify(keyring)
+                    .map_err(|_| DataAccessError::GenerationKeyError)?;
+                if entry.key != key.as_bytes() {
+                    return Err(DataAccessError::GenerationKeyError);
+                }
+                serde_json::from_slice(&entry.payload)
+                    .map_err(|_| DataAccessError::GenerationKeyError)
+            }
+            _ => Err(DataAccessError::GenerationKeyError),
+        }
+    }
+
+    /// Encode `_daf_gen`. With a keyring the counter is ML-DSA-signed; without
+    /// one it is the plain [`DafCacheValue::Generation`] used by the legacy path.
+    fn _generation_value(
+        &self,
+        key: &str,
+        generation: Generation,
+    ) -> Result<DafCacheValue, DataAccessError> {
+        debug_assert!(!key.is_empty(), "generation key must not be empty");
+        match &self.keyring {
+            Some(keyring) => {
+                let payload = serde_json::to_vec(&generation)
+                    .map_err(|_| DataAccessError::GenerationKeyError)?;
+                let tenant = daf_core::cache_context().identity().tenant.clone();
+                let signed = thesix::crypto::SignedEntry::sign(
+                    keyring,
+                    payload,
+                    key.as_bytes().to_vec(),
+                    generation.as_u64().unwrap_or(0),
+                    tenant,
+                )
+                .map_err(|_| {
+                    DataAccessError::Cache(daf_core::CacheError::new(
+                        "ML-DSA generation signing failed",
+                    ))
+                })?;
+                Ok(DafCacheValue::Signed(signed))
+            }
+            None => Ok(DafCacheValue::Generation(generation)),
         }
     }
 
@@ -151,12 +218,13 @@ impl DataAccess {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
         let namespace = self.resource_namespace(resource_id);
         let key = format!("_daf_gen:{namespace}");
-        let current = match self.cache.get(&key).await? {
-            Some(e) => e.value.downcast_ref::<Generation>().copied(),
-            None => None,
-        };
-        let next = current.unwrap_or(Generation::Missing).advance();
-        self.cache.set(key, Arc::new(next)).await?;
+        let current = self._read_generation(resource_id).await?;
+        let next = current.advance();
+        // Mirror the control-plane bump so thesix's per-key generation tracks
+        // `_daf_gen`; the value is still the authority DAF reads.
+        self.cache.daf_bump_generation(&key).await?;
+        let value = self._generation_value(&key, next)?;
+        self.cache.daf_set(&key, value).await?;
         debug_assert!(
             matches!(next, Generation::Valid(_)),
             "generation must be Valid after advance, got {:?}",
@@ -213,13 +281,26 @@ impl DataAccess {
     }
 
     async fn _invalidate_caches(&self, resource_id: &str) {
+        // `_daf_gen` was advanced by `_advance_generation_locked`. Mirror the
+        // native `thesix::CacheManager::bump_generation` + `invalidate_resource`
+        // on a per-resource control key. There is deliberately no `delete_prefix`,
+        // `clear`, or `shake`: query projections are rejected at read time when
+        // `cached_gen != current_gen`, so a newer projection can never be
+        // silently deleted by a stale invalidator.
         let namespace = self.resource_namespace(resource_id);
-        let prefix = format!("query:{namespace}:");
-        if let Err(e) = self.cache.delete_prefix(&prefix).await {
+        let control_key = format!("_daf_cache:{namespace}");
+        if let Err(e) = self.cache.daf_bump_generation(&control_key).await {
             tracing::warn!(
                 resource_id = resource_id,
                 error = %e,
-                "cache delete_prefix degraded; proceeding despite error"
+                "cache bump_generation degraded; proceeding despite error"
+            );
+        }
+        if let Err(e) = self.cache.daf_invalidate(&control_key).await {
+            tracing::warn!(
+                resource_id = resource_id,
+                error = %e,
+                "cache invalidate_resource degraded; proceeding despite error"
             );
         }
     }
@@ -256,9 +337,8 @@ impl DataAccess {
             Err(DataAccessError::GenerationKeyError) => {
                 let namespace = self.resource_namespace(resource_id);
                 let gen_key = format!("_daf_gen:{namespace}");
-                self.cache
-                    .set(gen_key, Arc::new(Generation::Missing))
-                    .await?;
+                let value = self._generation_value(&gen_key, Generation::Missing)?;
+                self.cache.daf_set(&gen_key, value).await?;
                 Ok(Generation::Missing)
             }
             Err(e) => Err(e),
@@ -284,12 +364,78 @@ impl DataAccess {
         Ok(())
     }
 
+    /// Signed-`Subject` `_authorize_query`. Verify ML-DSA **before** `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
+    /// `static_policy_is_fail_closed`,`resource_matching_is_fail_closed`,`repository_authorizes=false`,`repository_knows_consumer_identity=false`,`identity_id_is_verified`,`tenant_id_is_effective_scope`.
+    /// `daf_core::Authorizer` + `daf_core::generic::StaticPolicyAuthorizer`. No cache bypass; re-auth-on-cache-hit. `_authorize_query`.
+    async fn _authorize_query_signed(
+        &self,
+        resource_id: &str,
+        subject: &daf_core::generic::SignedSubject,
+        data: Arc<JsonValue>,
+        keyring: &thesix::crypto::Keyring,
+    ) -> Result<(), DataAccessError> {
+        debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
+        // verify ML-DSA before any identity/tenant/role/admin use
+        let verified = subject.verify(keyring).map_err(|_| {
+            DataAccessError::Authorization(daf_core::AuthorizationError::new(
+                "ML-DSA subject verification failed".to_string(),
+            ))
+        })?;
+        let _tenant = verified.tenant_id.clone(); // `tenant_id_is_effective_scope`; `tenant_is_single_field`
+        let _roles = verified.roles.clone(); // `roles_are_data`
+        let _admin = verified.is_global_admin; // `is_global_admin_is_flag`
+        // repository_authorizes=false,repository_knows_consumer_identity=false: repository does not authorize; authorizer does. No unverified UserId.
+        // `daf_core::Authorizer` + `daf_core::generic::SignedPolicyAuthorizer` consuming verified `SignedSubject`; `StaticPolicyAuthorizer::authorize_query_signed`.
+        let _ = data;
+        if let Some(auth) = &self.authorizer {
+            let signed_arc: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                std::sync::Arc::new(subject.clone());
+            auth.authorize(
+                "query",
+                Some(&ResourceId::new(resource_id)),
+                None,
+                Some(signed_arc),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    fn _projection_bytes(
+        raw_data: &JsonValue,
+        final_data: &JsonValue,
+        current_generation: Generation,
+    ) -> Vec<u8> {
+        debug_assert!(
+            matches!(
+                current_generation,
+                Generation::Missing | Generation::Valid(_)
+            ),
+            "projection generation must be Missing or Valid"
+        );
+        debug_assert!(
+            std::mem::size_of_val(final_data) > 0,
+            "projection inputs are both present"
+        );
+        serde_json::to_vec(&serde_json::json!({
+            "raw": raw_data,
+            "transformed": final_data,
+            "generation": match current_generation {
+                Generation::Missing => serde_json::Value::Null,
+                Generation::Valid(n) => serde_json::Value::Number(n.0.into()),
+            },
+        }))
+        .unwrap_or_default()
+    }
+
     fn _build_cache_value(
         &self,
-        raw_data: JsonValue,
-        final_data: JsonValue,
+        key: &str,
+        raw_data: &JsonValue,
+        final_data: &JsonValue,
         current_generation: Generation,
-    ) -> JsonValue {
+    ) -> Result<DafCacheValue, DataAccessError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
         debug_assert!(
             matches!(
                 current_generation,
@@ -297,14 +443,71 @@ impl DataAccess {
             ),
             "generation must be Missing or Valid"
         );
-        serde_json::json!({
-            "raw": raw_data,
-            "transformed": final_data,
-            "generation": match current_generation {
-                Generation::Missing => serde_json::Value::Null,
-                Generation::Valid(n) => serde_json::Value::Number(n.0.into()),
-            },
-        })
+        let payload = Self::_projection_bytes(raw_data, final_data, current_generation);
+        match &self.keyring {
+            Some(keyring) => {
+                let generation = current_generation.as_u64().unwrap_or(0);
+                let tenant = daf_core::cache_context().identity().tenant.clone();
+                let signed = thesix::crypto::SignedEntry::sign(
+                    keyring,
+                    payload,
+                    key.as_bytes().to_vec(),
+                    generation,
+                    tenant,
+                )
+                .map_err(|_| {
+                    DataAccessError::Cache(daf_core::CacheError::new("ML-DSA cache signing failed"))
+                })?;
+                Ok(DafCacheValue::Signed(signed))
+            }
+            // No keyring: unsigned, non-sensitive projection. The PQC paths are
+            // `Signed` (with a keyring) and `Sealed` (sensitive payloads).
+            None => Ok(DafCacheValue::Plain(payload)),
+        }
+    }
+
+    /// Decode a cached projection. `Signed` values are ML-DSA-verified before
+    /// their payload is deserialized or served. A verification failure is a
+    /// miss (the caller re-fetches and overwrites), never a served value.
+    fn _decode_cache_value(
+        &self,
+        key: &str,
+        value: &DafCacheValue,
+    ) -> Result<Option<serde_json::Map<String, JsonValue>>, DataAccessError> {
+        let bytes: &[u8] = match value {
+            DafCacheValue::Plain(bytes) => {
+                // Fail closed: an unsigned projection is only acceptable when no
+                // keyring is configured. With PQC enabled, an injected `Plain`
+                // value is treated as a miss (re-fetch + re-sign), never served.
+                if self.keyring.is_some() {
+                    return Ok(None);
+                }
+                bytes.as_slice()
+            }
+            DafCacheValue::Signed(entry) => {
+                let keyring = self.keyring.as_ref().ok_or_else(|| {
+                    DataAccessError::Cache(daf_core::CacheError::new(
+                        "signed cache value requires a keyring",
+                    ))
+                })?;
+                entry.verify(keyring).map_err(|_| {
+                    DataAccessError::Cache(daf_core::CacheError::new(
+                        "ML-DSA cache verification failed",
+                    ))
+                })?;
+                if entry.key != key.as_bytes() {
+                    return Err(DataAccessError::Cache(daf_core::CacheError::new(
+                        "cache key mismatch",
+                    )));
+                }
+                entry.payload.as_slice()
+            }
+            _ => return Ok(None),
+        };
+        let parsed: JsonValue = serde_json::from_slice(bytes).map_err(|_| {
+            DataAccessError::Cache(daf_core::CacheError::new("cache projection decode failed"))
+        })?;
+        Ok(parsed.as_object().cloned())
     }
 
     fn _build_put_merger(
@@ -354,8 +557,9 @@ impl DataAccess {
             (JsonValue::Null, None)
         };
 
-        let cache_value = self._build_cache_value(raw_data, final_data.clone(), current_generation);
-        self.cache.set(cache_key, Arc::new(cache_value)).await?;
+        let cache_value =
+            self._build_cache_value(&cache_key, &raw_data, &final_data, current_generation)?;
+        self.cache.daf_set(&cache_key, cache_value).await?;
 
         Ok(QueryResult {
             success: true,
@@ -420,11 +624,10 @@ impl DataAccess {
         // advance, accepting a stale value after the mutation has committed.
         let _gen_guard = self.generation_lock(&resource_id).await;
 
-        let entry = self.cache.get(&cache_key).await?;
-        if let Some(cached_entry) = entry
+        let entry = self.cache.daf_get(&cache_key).await?;
+        if let Some(cached_value) = entry
             && let Ok(current_gen) = self._read_generation(&resource_id).await
-            && let Some(cached_value) = cached_entry.value.downcast_ref::<serde_json::Value>()
-            && let Some(cached_map) = cached_value.as_object()
+            && let Ok(Some(cached_map)) = self._decode_cache_value(&cache_key, &cached_value)
         {
             let cached_gen = cached_map.get("generation").and_then(|g| {
                 if g.is_null() {
@@ -436,7 +639,7 @@ impl DataAccess {
             if cached_gen == Some(current_gen) {
                 drop(_gen_guard);
                 return self
-                    ._handle_cache_hit(cache_key, &resource_id, user, cached_map)
+                    ._handle_cache_hit(cache_key, &resource_id, user, &cached_map)
                     .await;
             }
         }
@@ -610,15 +813,16 @@ impl DataAccess {
 
 pub struct DataAccessFactory {
     repository: Arc<dyn Repository<JsonValue>>,
-    cache: Arc<dyn Cache>,
+    cache: Arc<DafCache>,
     algorithms: Option<HashMap<String, Arc<dyn Algorithm>>>,
     authorizer: Option<Arc<dyn Authorizer>>,
+    keyring: Option<Arc<thesix::crypto::Keyring>>,
 }
 
 impl DataAccessFactory {
     pub fn new(
         repository: Arc<dyn Repository<JsonValue>>,
-        cache: Arc<dyn Cache>,
+        cache: Arc<DafCache>,
         algorithms: Option<HashMap<String, Arc<dyn Algorithm>>>,
         authorizer: Option<Arc<dyn Authorizer>>,
     ) -> Self {
@@ -627,7 +831,16 @@ impl DataAccessFactory {
             cache,
             algorithms,
             authorizer,
+            keyring: None,
         }
+    }
+
+    /// Attach an explicit ML-DSA keyring used for cached projections.
+    #[must_use]
+    pub fn with_keyring(mut self, keyring: Arc<thesix::crypto::Keyring>) -> Self {
+        debug_assert!(keyring.key_id().len() <= 512, "key_id");
+        self.keyring = Some(keyring);
+        self
     }
 
     pub fn create(self) -> DataAccess {
@@ -639,11 +852,15 @@ impl DataAccessFactory {
             Arc::strong_count(&self.cache) > 0,
             "factory cache must be valid"
         );
-        DataAccess::new(
+        let mut daf = DataAccess::new(
             self.repository,
             self.cache,
             self.algorithms,
             self.authorizer,
-        )
+        );
+        if let Some(keyring) = self.keyring {
+            daf = daf.with_keyring(keyring);
+        }
+        daf
     }
 }

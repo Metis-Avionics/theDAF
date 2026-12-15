@@ -69,15 +69,14 @@ Linting Issues:  0
 - Contracts/types: 6/6 (100%)
 - Behavioral semantics: differential parity tests in progress (see `tests/unit/test_differential_parity.py`)
 
-### L3/L4 Cache Status
-- RedisCache and PostgresCache are **stub implementations** behind Cargo feature flags (`redis`, `postgres`).
-- All operations return `CacheError::new("redis/postgres feature not enabled")`.
-- Feature compilation (verified by `--all-features clippy`) proves stub compilation, not backend behavior.
-- Only MemoryCache (L1) and MokaCache (L2) have working implementations.
+### Cache status
+- `daf-cache` is retired. The native ladder is `thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>` (L0..L5 + memory pool), with generation-based invalidation (`bump_generation` + `invalidate_resource`).
+- `daf_core::MokaCache`/`PostgresCache` are user-selected `thesix::CacheTier` adapters, always compiled.
+- PQC is native in `thesix::crypto`: ML-KEM (FIPS-203) + ML-DSA (FIPS-204), `pqc` default-on, `forbid(unsafe)`, no panic.
 
 ### PR24 Scope
 - PR24 is the **Rust architectural milestone**: translates the Python DAF to Rust across all 9 crates.
-- Components: core traits (`daf-core`), DataAccess orchestration (`daf-application`), cache hierarchy (`daf-cache`), FFI (`daf-ffi`), HTTP runtime (`daf-http`), CI/parity, and Power-of-Ten compliance.
+- Components: core traits (`daf-core`), DataAccess orchestration (`daf-application`), native cache via the `thesix` sibling (`thesix::CacheManager`), PQC (`thesix::crypto`), FFI (`daf-ffi`), HTTP runtime (`daf-http`), CI/parity, and Power-of-Ten compliance.
 - The tier-aware cache hierarchy is one component of PR24, not the entire PR.
 
 ---

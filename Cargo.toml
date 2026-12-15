@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "crates/daf-core",
     "crates/daf-application",
-    "crates/daf-cache",
     "crates/daf-repository",
     "crates/daf-algorithms",
     "crates/daf-runtime",
@@ -34,9 +33,10 @@ sha2 = "0.10"
 hex = "0.4"
 # Cache-generation authority: DAF's `Generation` wraps thesix's present-only
 # counter instead of declaring a second authority for one concept. Exact pin —
-# the wrapper's semantics follow the pinned upstream, not a range. 0.5.0 moves
-# to the HPA data-continuity contract + the governor subsystem (env-detected
-# ladder, loud degradation, rebindable rungs, census-bounded autonomy); the
-# base surface (`Generation`, default = no redis/sled/oxigraph features) is
-# unchanged for the wrapper: daf-core re-verified at the site.
-thesix = { version = "=0.5.0", default-features = false }
+# the wrapper's semantics follow the pinned upstream, not a range. 0.6.0 adds
+# the native post-quantum surface (`thesix::crypto`, `pqc` default-on) and the
+# generation-bump/invalidate API used by the native cache rewrite; the base
+# surface (`Generation`, default = no redis/sled/oxigraph features) is unchanged
+# for the wrapper: daf-core re-verified at the site. A published build pins
+# `=0.6.0`; the local sibling path keeps the two side-by-side during upgrade.
+thesix = { path = "../theSix", version = "=0.6.0", default-features = false, features = ["pqc"] }

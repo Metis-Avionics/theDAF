@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use daf_algorithms::FibonacciDP;
 use daf_application::DataAccess;
-use daf_cache::MemoryCache;
+use daf_core::native_cache;
 use daf_core::{DeleteInfo, JsonValue, PostInfo, PutInfo, QueryInfo, ResourceId};
 use daf_repository::MemoryRepository;
 
@@ -79,7 +79,7 @@ impl ParityState {
             Arc::new(FibonacciDP::new()) as Arc<dyn daf_core::Algorithm>,
         )]);
         let repo: Arc<dyn daf_core::Repository<JsonValue>> = Arc::new(MemoryRepository::new());
-        let cache = Arc::new(MemoryCache::new(1024));
+        let cache = native_cache();
         let daf = DataAccess::new(repo.clone(), cache, Some(algorithms), None);
         Self { daf }
     }

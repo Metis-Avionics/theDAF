@@ -7,8 +7,6 @@ description = "Messaging primitives for the Data Access Factory (DAF)"
 repository.workspace = true
 keywords = ["data-access", "messaging", "events"]
 
-# No [dependencies]: the shell carries none until its role lands (the
-# generation-watch subscription home per
-# docs/daf-graphql-seam-design.md §D — the wave that re-homes it re-adds the
-# deps it needs). Supply-chain hygiene (W-P2): an empty published crate must
-# not declare unused dependencies.
+[dependencies]
+thesix.workspace = true
+thiserror = "2"

@@ -79,21 +79,29 @@ static_policy_is_fail_closed = true
 # ---------------------------------------------------------------------------
 
 [cache]
-# Ladder order mirrors daf-cache: L1 memory (LRU + trie), L2 moka (degraded:
-# non-empty delete_prefix/shake error), L3 redis (feature-gated stub), L4
-# postgres (feature-gated stub). Tier::L1..L4 is the whole ladder; there is no
-# authority rung below the repositories themselves.
-ladder_count = 4
+# `daf-cache` is retired. The ladder is the native `thesix::CacheManager`
+# (`K=String`, `V=DafCacheValue`, `P=thesix::StrictPolicy`) with the six
+# `thesix` rungs (L0..L5); L6 is the authority, not a cache rung. Invalidation is
+# generation-based (`bump_generation` + `invalidate_resource`); there is no
+# `delete_prefix`, `shake`, or `clear`.
+ladder_count = 6
 origin_tier_is_recorded = true
+backend = "thesix::CacheManager"
+k = "String"
+v = "daf_core::DafCacheValue"
+p = "thesix::StrictPolicy"
+delete_prefix = false
+shake = false
+clear = false
 
 [cache.generation]
-# The counter authority is `thesix::Generation` (pinned =0.5.0): DAF wraps it
+# The counter authority is `thesix::Generation` (pinned =0.6.0): DAF wraps it
 # as `Missing | Valid(thesix::Generation)` rather than declaring a second u64
 # counter for the same concept. `Missing` is DAF's addition — thesix encodes
 # absence in its EntryState, which a u64 counter cannot. Wrap, do not fork:
 # a second authority for one concept is how the two drift.
 counter_authority = "thesix::Generation"
-counter_pin = "=0.5.0"
+counter_pin = "=0.6.0"
 daf_adds_absence_variant = true
 serde_wire_is_legacy_stable = true
 # advance(): Missing -> Valid(1); Valid(n) -> Valid(n+1) with an overflow
@@ -161,3 +169,37 @@ proof = "crates/daf-core/tests/generic_tests.rs: static_policy_admits_and_enforc
 [[gates.binding]]
 clause = "errors.errors_are_enums"
 proof = "crates/daf-core/src/lib.rs: QueryError/DataAccessError are #[derive(Error)] enums; no String error escapes the facade surface"
+# ---------------------------------------------------------------------------
+# `theSix` 0.6.0 upgraded side-by-side; PQC native; `daf-cache` retired.
+# ---------------------------------------------------------------------------
+
+[thesix]
+version = "0.6.0"
+counter_pin = "=0.6.0"
+source = "side-by-side `Metis-Avionics/theSix` sibling (path `../theSix`; release pin `=0.6.0`)"
+pqc = true
+
+[pqc]
+native = "thesix::crypto"
+backend = "rustcrypto ml-kem + ml-dsa"
+ml_kem_suites = ["MlKem512","MlKem768","MlKem1024"]
+ml_dsa_suites = ["MlDsa44","MlDsa65","MlDsa87"]
+default_ml_kem = "MlKem1024"
+default_ml_dsa = "MlDsa87"
+pure_ml_dsa = true
+hash_ml_dsa = false
+keyring = "thesix::crypto::Keyring"
+key_id = true
+version = true
+signed_entry = "thesix::crypto::SignedEntry"
+sealed_entry = "thesix::crypto::SealedEntry"
+digest_is_cryptographic_for_raw = false
+signed_digest_is_cryptographic = true
+
+[daf_cache]
+retired = true
+crate = "daf-cache removed"
+native = "thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>"
+k = "String (tenant-framed MAX_KEY_SIZE=512)"
+v = "daf_core::DafCacheValue"
+p = "thesix::StrictPolicy"

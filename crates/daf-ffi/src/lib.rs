@@ -9,12 +9,17 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use daf_algorithms::FibonacciDP;
 use daf_application::DataAccess;
-use daf_cache::MemoryCache;
+use daf_core::native_cache;
+
 use daf_core::{
     DataAccessError, DeleteInfo, JsonValue, PostInfo, PutInfo, QueryInfo, ResourceId, UserId,
     ValidationError,
 };
 use daf_repository::MemoryRepository;
+
+mod pqc;
+/// PQC native in `thesix`: re-export `thesix::crypto`. C ABI `daf_ml_kem_*`/`daf_ml_dsa_*`.
+pub use thesix::crypto;
 
 thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
@@ -31,18 +36,14 @@ fn live_handles() -> &'static Mutex<HashMap<usize, u64>> {
     handles
 }
 
-fn set_last_error(msg: &str) {
+pub(crate) fn set_last_error(msg: &str) {
     debug_assert!(!msg.is_empty(), "error message must not be empty");
     LAST_ERROR.with(|slot| {
         *slot.borrow_mut() = Some(CString::new(msg).unwrap());
     });
 }
 
-fn clear_last_error() {
-    debug_assert!(
-        LAST_ERROR.with(|s| s.borrow().is_none()),
-        "LAST_ERROR already set before clear"
-    );
+pub(crate) fn clear_last_error() {
     LAST_ERROR.with(|slot| {
         *slot.borrow_mut() = None;
     });
@@ -57,6 +58,8 @@ pub enum DafErrorCode {
     AuthorizationFailed = 3,
     ValidationFailed = 4,
     InternalError = 5,
+    /// PQC / `thesix::crypto` error (ML-KEM/ML-DSA `PqcError`, AEAD, key, verify). No panic across FFI; `catch_panic`.
+    Crypto = 6,
 }
 
 fn map_data_access_error(err: DataAccessError) -> DafErrorCode {
@@ -114,7 +117,7 @@ pub extern "C" fn daf_data_access_new() -> *mut DataAccess {
     clear_last_error();
     match panic::catch_unwind(|| {
         let repo = Arc::new(MemoryRepository::<JsonValue>::new());
-        let cache = Arc::new(MemoryCache::new(1024));
+        let cache = native_cache();
         let mut algorithms = HashMap::new();
         algorithms.insert(
             "fib".to_string(),

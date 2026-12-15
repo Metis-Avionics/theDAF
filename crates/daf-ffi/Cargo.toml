@@ -12,9 +12,9 @@ name = "daf-parity"
 path = "src/bin/parity.rs"
 
 [dependencies]
+thesix.workspace = true
 daf-core = { path = "../daf-core", version = "0.3.2" }
 daf-application = { path = "../daf-application", version = "0.3.2" }
-daf-cache = { path = "../daf-cache", version = "0.3.2" }
 daf-repository = { path = "../daf-repository", version = "0.3.2" }
 daf-algorithms = { path = "../daf-algorithms", version = "0.3.2" }
 tokio.workspace = true

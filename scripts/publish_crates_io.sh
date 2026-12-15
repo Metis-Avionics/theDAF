@@ -26,12 +26,14 @@ MAX_ATTEMPTS=20
 
 # Dependency order: leaves first. daf-core already live but kept in the
 # list so the script is idempotent (skipped if already on the registry).
+# `thesix =0.6.0` is the generation authority and the native PQC/cache
+# backend; publish it first (it lives in the sibling `../theSix` repo, not
+# this workspace). `daf-cache` is retired — the ladder is `thesix::CacheManager`.
 CRATES=(
   daf-core
   daf-runtime
   daf-repository
   daf-algorithms
-  daf-cache
   daf-messaging
   daf-application
   daf-http
