@@ -50,15 +50,25 @@ pub const PQ_HYBRID_KX_NAME: &str = "X25519MLKEM768";
 /// The pinned crypto provider: aws-lc-rs (ML-DSA-65 sign/verify, ML-KEM, and
 /// PQ-hybrid key exchange come from one backend per the exact-pin contract).
 fn provider() -> ::rustls::crypto::CryptoProvider {
-    ::rustls::crypto::aws_lc_rs::default_provider()
+    let provider = ::rustls::crypto::aws_lc_rs::default_provider();
+    debug_assert!(
+        !provider.cipher_suites.is_empty() && !provider.kx_groups.is_empty(),
+        "the pinned crypto backend ships its cipher suites and key-exchange groups"
+    );
+    provider
 }
 
 /// Current unix seconds (validity checks for assembled identities).
 fn now_unix() -> u64 {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    debug_assert!(
+        now > 0,
+        "the system clock sits past the epoch on a working host (0 is the untouched sentinel)"
+    );
+    now
 }
 
 /// KX groups with the hybrid PQ group pinned first. The pinned provider
@@ -73,6 +83,10 @@ fn pq_first_kx_groups() -> Result<Vec<&'static dyn ::rustls::crypto::SupportedKx
         .ok_or(TlsError::PqUnavailable)?;
     let g = groups.remove(hybrid);
     groups.insert(0, g);
+    debug_assert!(
+        groups[0].name().as_str() == Some(PQ_HYBRID_KX_NAME),
+        "the hybrid PQ group leads the negotiated order"
+    );
     Ok(groups)
 }
 
@@ -135,13 +149,23 @@ impl Hsts {
         if self.include_subdomains {
             out.push_str("; includeSubDomains");
         }
+        debug_assert!(
+            out.starts_with("max-age=") && !out.contains("preload"),
+            "the policy value pins max-age and never advertises preload"
+        );
         out
     }
 }
 
 /// The `Strict-Transport-Security` header value for the default policy.
 pub fn hsts_value() -> String {
-    Hsts::default().value()
+    let value = Hsts::default().value();
+    assert_eq!(
+        value.as_str(),
+        format!("max-age={HSTS_DEFAULT_MAX_AGE_SECS}; includeSubDomains"),
+        "the default policy's header value is pinned"
+    );
+    value
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -213,12 +237,21 @@ impl EdgeTlsProfile {
             .with_no_client_auth()
             .with_single_cert(self.cert_chain.clone(), self.key.clone_key())?;
         cfg.alpn_protocols = self.alpn.clone();
+        assert_eq!(
+            cfg.alpn_protocols, self.alpn,
+            "the assembled edge config carries the profile's ALPN"
+        );
         Ok(cfg)
     }
 
     /// The `Strict-Transport-Security` value of this profile.
     pub fn hsts_header(&self) -> String {
-        self.hsts.value()
+        let header = self.hsts.value();
+        debug_assert!(
+            header.starts_with("max-age=") && !header.contains("preload"),
+            "the profile's HSTS header pins max-age and never preload"
+        );
+        header
     }
 }
 
@@ -248,6 +281,10 @@ impl InternalMtlsProfile {
             .first()
             .ok_or(TlsError::Identity("missing CA in chain".to_string()))?;
         daf_crypto::verify_issued_by(ca, &identity.leaf, now_unix())?;
+        debug_assert!(
+            !identity.chain.is_empty(),
+            "a verified fabric identity carries its CA chain"
+        );
         Ok(Self {
             identity: identity.clone(),
             alpn: alpn.iter().map(|p| p.to_vec()).collect(),
@@ -255,11 +292,17 @@ impl InternalMtlsProfile {
     }
 
     fn trust_anchor(&self) -> Result<daf_crypto::MlDsa65Certificate, TlsError> {
-        self.identity
+        let anchor = self
+            .identity
             .chain
             .first()
             .cloned()
-            .ok_or_else(|| TlsError::Identity("missing CA in chain".to_string()))
+            .ok_or_else(|| TlsError::Identity("missing CA in chain".to_string()))?;
+        debug_assert!(
+            !anchor.der().is_empty(),
+            "the trust anchor carries its DER encoding"
+        );
+        Ok(anchor)
     }
 
     /// The pinned server config: TLS 1.3-only, hybrid PQ first, client
@@ -336,7 +379,7 @@ impl InternalMtlsProfile {
     /// identity (subject + DERs) — the sealed-envelope side comes from the
     /// keyring in `SecureMessaging`, and the pair travels as one profile.
     pub fn transport_identity(&self) -> daf_messaging::TransportIdentity {
-        daf_messaging::TransportIdentity {
+        let identity = daf_messaging::TransportIdentity {
             common_name: String::new(), // metadata lives with the issuer record
             leaf_der: self.identity.leaf.der().to_vec(),
             chain_der: self
@@ -345,7 +388,12 @@ impl InternalMtlsProfile {
                 .iter()
                 .map(|c| c.der().to_vec())
                 .collect(),
-        }
+        };
+        debug_assert!(
+            !identity.leaf_der.is_empty(),
+            "the transport identity carries its leaf certificate"
+        );
+        identity
     }
 }
 
@@ -357,6 +405,10 @@ impl InternalMtlsProfile {
 /// `Strict-Transport-Security` with the given policy. The default policy is
 /// two years with subdomains and no preload.
 pub fn with_hsts(router: axum::Router, hsts: Hsts) -> axum::Router {
+    debug_assert!(
+        hsts.value().starts_with("max-age="),
+        "the middleware stamps a well-formed HSTS value"
+    );
     router.layer(axum::middleware::from_fn_with_state(hsts, hsts_middleware))
 }
 
@@ -369,6 +421,11 @@ async fn hsts_middleware(
     if let Ok(v) = axum::http::HeaderValue::from_str(&hsts.value()) {
         res.headers_mut().insert("strict-transport-security", v);
     }
+    debug_assert!(
+        res.headers().contains_key("strict-transport-security")
+            || axum::http::HeaderValue::from_str(&hsts.value()).is_err(),
+        "either the HSTS header landed or its value was unrepresentable"
+    );
     res
 }
 

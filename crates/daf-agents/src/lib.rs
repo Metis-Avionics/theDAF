@@ -33,7 +33,6 @@
 //! [`RigToolName`] alongside [`Tool`] to name the adapter;
 //! [`NoopTool`] is the reference plumbing tool, registered through the
 //! builder in its wiring test.
-#![forbid(unsafe_code)]
 #![allow(deprecated)]
 
 pub mod access;

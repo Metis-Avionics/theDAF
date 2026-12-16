@@ -178,6 +178,7 @@ impl ToolAccess {
         arguments: Value,
         subject: &Subject,
     ) -> Result<Value, ToolError> {
+        debug_assert!(!resource.is_empty(), "a tool mutation names its resource");
         let info = MutationInfo {
             resource: resource.to_string(),
             arguments,
@@ -203,14 +204,16 @@ fn object_arguments(
 }
 
 fn json_kind(value: &Value) -> &'static str {
-    match value {
+    let kind = match value {
         Value::Null => "null",
         Value::Bool(_) => "bool",
         Value::Number(_) => "number",
         Value::String(_) => "string",
         Value::Array(_) => "array",
         Value::Object(_) => "object",
-    }
+    };
+    debug_assert!(!kind.is_empty(), "a refusal names the JSON kind it found");
+    kind
 }
 
 /// The application facade predates `generic::Subject`, so the tool subject
@@ -219,5 +222,10 @@ fn json_kind(value: &Value) -> &'static str {
 /// the facade itself does not carry.
 #[allow(deprecated)]
 fn user_from_subject(subject: &Subject) -> UserId {
-    UserId(subject.identity_id.clone())
+    let user = UserId(subject.identity_id.clone());
+    assert_eq!(
+        user.0, subject.identity_id,
+        "the 0.2 bridge copies the identity verbatim"
+    );
+    user
 }

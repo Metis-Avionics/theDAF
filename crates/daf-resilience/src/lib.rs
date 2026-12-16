@@ -1,4 +1,3 @@
-#![forbid(unsafe_code)]
 //! `daf-resilience` — the resilience primitives authority for the Data
 //! Access Factory. ONE authority per concept (the user directive, verbatim
 //! in intent): leaky-bucket tokens, exponential backoff + retries, and
@@ -17,7 +16,8 @@
 //!   LOUD transitions (event enum + timestamps), classifier-fed failures
 //!   only (payload faults never feed it).
 //!
-//! `#!forbid(unsafe_code)` throughout. Sync-first, tokio-free core (the
+//! Compile-forbidden `unsafe` (the workspace `unsafe_code = "forbid"` row).
+//! Sync-first, tokio-free core (the
 //! async glue stays with the consumers — the same law daf-crypto holds);
 //! policy-sized configs with NO `Default`: `validate()`-style constructors
 //! fail closed, and clocks are INJECTED (`clock::Clock`), so timelines are

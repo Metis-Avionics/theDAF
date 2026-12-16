@@ -1,5 +1,4 @@
 #![allow(clippy::assertions_on_constants)]
-#![forbid(unsafe_code)]
 //! `daf-messaging` — secure messaging via `daf_crypto` (the canonicalized
 //! `thesix::crypto` envelope).
 //!

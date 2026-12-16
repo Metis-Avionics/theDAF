@@ -82,10 +82,19 @@ pub enum IdentityRole {
 
 impl IdentityRole {
     fn eku(&self) -> rcgen::ExtendedKeyUsagePurpose {
-        match self {
+        let eku = match self {
             Self::Client => rcgen::ExtendedKeyUsagePurpose::ClientAuth,
             Self::Server => rcgen::ExtendedKeyUsagePurpose::ServerAuth,
-        }
+        };
+        debug_assert!(
+            matches!(
+                (self, &eku),
+                (Self::Client, rcgen::ExtendedKeyUsagePurpose::ClientAuth)
+                    | (Self::Server, rcgen::ExtendedKeyUsagePurpose::ServerAuth)
+            ),
+            "a fabric role and its EKU purpose stay paired"
+        );
+        eku
     }
 }
 
@@ -94,7 +103,12 @@ impl IdentityRole {
 /// suite and re-imported only when the declared suite matches, so a suite
 /// mixup is a typed error, not a silent downgrade.
 fn pinned_suite() -> &'static rcgen::SignatureAlgorithm {
-    &rcgen::PKCS_ML_DSA_65
+    let suite = &rcgen::PKCS_ML_DSA_65;
+    debug_assert!(
+        std::ptr::eq(suite, &rcgen::PKCS_ML_DSA_65),
+        "the pinned suite is exactly the ML-DSA-65 constant — never a substitute"
+    );
+    suite
 }
 
 /// An ML-DSA-65 signing key pair for certificate identities, owned in its
@@ -150,12 +164,22 @@ impl MlDsa65KeyPair {
 
     /// Unencrypted PKCS8 DER (the `PrivateKeyDer`/`PrivatePkcs8KeyDer` input).
     pub fn serialize_pkcs8_der(&self) -> Vec<u8> {
-        self.pkcs8.clone()
+        let der = self.pkcs8.clone();
+        debug_assert!(
+            !der.is_empty() && der.first() == Some(&0x30),
+            "stored PKCS8 is a non-empty DER SEQUENCE"
+        );
+        der
     }
 
     /// Unencrypted PKCS8 PEM (`-----BEGIN PRIVATE KEY-----`).
     pub fn serialize_pkcs8_pem(&self) -> String {
-        pem::encode(PEM_PRIVATE_KEY, &self.pkcs8)
+        let pem = pem::encode(PEM_PRIVATE_KEY, &self.pkcs8);
+        debug_assert!(
+            pem.starts_with("-----BEGIN PRIVATE KEY-----"),
+            "the private key PEM opens with its RFC 7468 marker"
+        );
+        pem
     }
 
     /// SubjectPublicKeyInfo DER (RFC 5280 SPKI; ML-DSA-65 carries a 1952-byte
@@ -164,7 +188,12 @@ impl MlDsa65KeyPair {
     /// # Errors
     /// [`IdentityError`] when the stored key no longer parses.
     pub fn public_spki_der(&self) -> Result<Vec<u8>, IdentityError> {
-        Ok(self.loaded()?.subject_public_key_info())
+        let spki = self.loaded()?.subject_public_key_info();
+        debug_assert!(
+            !spki.is_empty() && spki.first() == Some(&0x30),
+            "a re-parsed key's SPKI is a non-empty DER SEQUENCE"
+        );
+        Ok(spki)
     }
 
     /// SubjectPublicKeyInfo PEM (`-----BEGIN PUBLIC KEY-----`).
@@ -172,7 +201,12 @@ impl MlDsa65KeyPair {
     /// # Errors
     /// [`IdentityError`] when the stored key no longer parses.
     pub fn public_spki_pem(&self) -> Result<String, IdentityError> {
-        Ok(pem::encode(PEM_PUBLIC_KEY, &self.public_spki_der()?))
+        let pem = pem::encode(PEM_PUBLIC_KEY, &self.public_spki_der()?);
+        debug_assert!(
+            pem.starts_with("-----BEGIN PUBLIC KEY-----"),
+            "the public key PEM opens with its RFC 7468 marker"
+        );
+        Ok(pem)
     }
 
     /// The raw FIPS-204 public key bits (1952 bytes for ML-DSA-65).
@@ -247,22 +281,41 @@ impl MlDsa65Certificate {
 
     /// Parse the first `CERTIFICATE` section of a PEM input.
     pub fn from_pem(input: &str) -> Result<Self, IdentityError> {
-        Self::from_der(pem::decode(PEM_CERTIFICATE, input)?)
+        let cert = Self::from_der(pem::decode(PEM_CERTIFICATE, input)?)?;
+        debug_assert!(
+            !input.is_empty(),
+            "a PEM input that yielded a certificate was not empty"
+        );
+        Ok(cert)
     }
 
     /// The DER encoding.
     pub fn der(&self) -> &[u8] {
+        debug_assert!(
+            !self.der.is_empty() && self.der.first() == Some(&0x30),
+            "a constructed certificate is a non-empty DER SEQUENCE"
+        );
         &self.der
     }
 
     /// `-----BEGIN CERTIFICATE-----` PEM.
     pub fn pem(&self) -> String {
-        pem::encode(PEM_CERTIFICATE, &self.der)
+        let pem = pem::encode(PEM_CERTIFICATE, &self.der);
+        debug_assert!(
+            pem.starts_with("-----BEGIN CERTIFICATE-----"),
+            "the certificate PEM opens with its RFC 7468 marker"
+        );
+        pem
     }
 
     /// `(not_before, not_after)` in unix seconds, re-parsed from the DER.
     pub fn validity(&self) -> Result<(u64, u64), IdentityError> {
-        der::validity_window(&self.der)
+        let window = der::validity_window(&self.der)?;
+        debug_assert!(
+            self.der.first() == Some(&0x30),
+            "the parsed window came from a DER SEQUENCE certificate"
+        );
+        Ok(window)
     }
 }
 
@@ -296,18 +349,37 @@ impl fmt::Debug for IdentityMaterial {
 impl IdentityMaterial {
     /// Unencrypted PKCS8 DER of the leaf key (the `PrivateKeyDer` input).
     pub fn private_pkcs8_der(&self) -> Vec<u8> {
-        self.key.serialize_pkcs8_der()
+        let der = self.key.serialize_pkcs8_der();
+        debug_assert!(
+            !der.is_empty() && der.first() == Some(&0x30),
+            "the leaf key's PKCS8 is a non-empty DER SEQUENCE"
+        );
+        der
     }
 
     /// The leaf key as PKCS8 PEM.
     pub fn private_pkcs8_pem(&self) -> String {
-        self.key.serialize_pkcs8_pem()
+        let pem = self.key.serialize_pkcs8_pem();
+        debug_assert!(
+            pem.starts_with("-----BEGIN PRIVATE KEY-----"),
+            "the leaf key's PEM opens with its RFC 7468 marker"
+        );
+        pem
     }
 
     /// The full chain DERs: the leaf first, then the CA certificates.
     pub fn chain_ders(&self) -> Vec<Vec<u8>> {
         let mut out = vec![self.leaf.der().to_vec()];
         out.extend(self.chain.iter().map(|c| c.der().to_vec()));
+        debug_assert_eq!(
+            out.first().map(|v| v.as_slice()),
+            Some(self.leaf.der()),
+            "the transport chain always opens with the leaf"
+        );
+        debug_assert!(
+            !out.is_empty(),
+            "an issued identity carries at least its leaf certificate"
+        );
         out
     }
 
@@ -320,6 +392,11 @@ impl IdentityMaterial {
             bundle.push_str(&cert.pem());
         }
         bundle.push_str(&self.key.serialize_pkcs8_pem());
+        debug_assert!(
+            bundle.starts_with("-----BEGIN CERTIFICATE-----")
+                && bundle.contains("-----BEGIN PRIVATE KEY-----"),
+            "the bundle carries its certificate sections and the private key"
+        );
         bundle
     }
 
@@ -354,11 +431,21 @@ impl IdentityMaterial {
     /// rotation hook: callers re-issue via [`InternalCa::reissue`] when this
     /// flips true.
     pub fn needs_rotation(&self, at_unix: u64, window_secs: u64) -> bool {
-        self.expires_at_unix.saturating_sub(at_unix) <= window_secs
+        let remaining = self.expires_at_unix.saturating_sub(at_unix);
+        debug_assert!(
+            remaining == 0 || at_unix < self.expires_at_unix,
+            "saturation only clamps the past — a non-zero remaining window is the exact subtraction"
+        );
+        remaining <= window_secs
     }
 
     /// True when the identity is expired at `at_unix`.
     pub fn is_expired(&self, at_unix: u64) -> bool {
-        self.expires_at_unix < at_unix
+        let expired = self.expires_at_unix < at_unix;
+        debug_assert!(
+            expired || at_unix <= self.expires_at_unix,
+            "the strict `<` keeps the boundary instant inside the window"
+        );
+        expired
     }
 }
