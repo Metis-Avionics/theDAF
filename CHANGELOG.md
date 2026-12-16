@@ -8,8 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **The publish timer's tail band: `daf-crypto` + `daf-core` re-banded 0.3.5.**
-  The 0.3.4 index rows of both crates pin `thesix =0.6.1` as *normal* rows —
+- **The publish timer's tail band: `daf-crypto` + `daf-core` re-banded 0.3.5.**  The 0.3.4 index rows of both crates pin `thesix =0.6.1` as *normal* rows —
   published 16:00–16:21 on 2026-12-15, before the workspace's thesix row healed
   to `=0.6.2` (97a9a79). Every tail crate publishing afterwards alongside that
   `=0.6.2` row carries an unresolvable dual pin: `daf-messaging` 0.3.4's
@@ -23,6 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   platform-pins wave killed in mitred — at the *index* level now: the
   registry's thesix lines agree with the workspace's (0.6.2), and the
   sibling-path workaround has no registry half left to contradict.
+- **Thesix row goes full registry (`E1` manifest-level, the platform-native
+  directive).** The band's workspace row dropped its last sibling path
+  (`../theSix`) for `thesix = { version = "=0.6.2", default-features = false,
+  features = ["pqc"] }` — the registry is the one source CI (no sibling in
+  the runner workdir) and the index (the published manifests' =0.6.2 rows)
+  agree on; CI workspace-load failed on exactly that path (rust-test/
+  supply-chain runs 49686851477, "failed to read /theSix/Cargo.toml"). The
+  2 E501 line-length wraps in the architecture-contract test ride the same
+  commit (the ruff leg of CI caught them; the cargo-only local battery
+  cannot).
 
 ### Added
 - **Docs wave: real cargo docs for the crates.io batch.** `missing_docs = "warn"`

@@ -222,7 +222,9 @@ class TestWorkersClauses:
             "resilience.worker_retry_delegation",
             "resilience.worker_class_delegation",
         ):
-            assert proofs[clause].startswith("crates/daf-messaging/tests/worker_pool.rs"), (
+            assert proofs[clause].startswith(
+                "crates/daf-messaging/tests/worker_pool.rs"
+            ), (
                 f"the worker parity proofs stay bound: {clause} = {proofs[clause]!r}"
             )
 
@@ -292,7 +294,8 @@ class TestResilienceClauses:
         # The bucket mapping decision is evidenced (fixed-window limiter).
         mapping = resilience["directus_limiter_mapping"]
         assert "FIXED-WINDOW" in mapping, (
-            "the probed fork semantics are named (the fork limiter is not a leaky bucket)"
+            "the probed fork semantics are named"
+            " (the fork limiter is not a leaky bucket)"
         )
         assert "msBeforeNext" in mapping, "the retry_after mapping is named"
         assert "REQUESTS_EXCEEDED" in mapping, "the port's error semantics are named"

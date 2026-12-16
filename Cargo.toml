@@ -53,9 +53,11 @@ hex = "0.4"
 # features) — unchanged for the wrapper, re-verified at the site. A published
 # build pins `=0.6.2` (the daf-crypto 0.3.5 + daf-core 0.3.5 band carries it
 # to the index; the 0.3.4 wave pinned `=0.6.1`, which is what kept the tail
-# crates' 0.3.4 lines from ever resolving against the registry); the local
-# sibling path keeps the two side-by-side.
-thesix = { path = "../theSix", version = "=0.6.2", default-features = false, features = ["pqc"] }
+# crates' 0.3.4 lines from ever resolving against the registry). REGISTRY row
+# per the platform-native directive (E1: registry-version pins everywhere —
+# the sibling path died at the manifest level; CI cannot see a sibling,
+# the registry is the one source both CI and the index agree on).
+thesix = { version = "=0.6.2", default-features = false, features = ["pqc"] }
 # Agentic runtime: rig 0.48 release candidate, exact pin per the
 # crypto/framework rule — the wrapper's semantics follow the pinned upstream,
 # not a range. Verified against crates.io on 2026-12-15: 0.48.0-rc.2 is the
