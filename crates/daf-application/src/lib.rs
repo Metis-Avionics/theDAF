@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use sha2::{Digest, Sha256};
 
 use daf_core::{
@@ -288,7 +288,7 @@ impl DataAccess {
             data: None,
             error: Some("Conflict".to_string()),
             error_type: Some("conflict".to_string()),
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         }
     }
 
@@ -583,7 +583,7 @@ impl DataAccess {
             error_type: None,
             cache_hit: false,
             algorithm_stats,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         })
     }
 
@@ -616,7 +616,7 @@ impl DataAccess {
             error_type: None,
             cache_hit: true,
             algorithm_stats: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         })
     }
 
@@ -714,7 +714,7 @@ impl DataAccess {
             data: Some(JsonValue::Object(result_data)),
             error: None,
             error_type: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         })
     }
 
@@ -777,7 +777,7 @@ impl DataAccess {
             data: result,
             error: None,
             error_type: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         })
     }
 
@@ -830,7 +830,7 @@ impl DataAccess {
                 data: None,
                 error: Some("Conflict".to_string()),
                 error_type: Some("conflict".to_string()),
-                timestamp: Utc::now(),
+                timestamp: Timestamp::now(),
             });
         }
 
@@ -842,7 +842,7 @@ impl DataAccess {
             data: None,
             error: None,
             error_type: None,
-            timestamp: Utc::now(),
+            timestamp: Timestamp::now(),
         })
     }
 }

@@ -45,7 +45,14 @@ categories = ["caching", "data-structures"]
 async-trait = { version = "0.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-chrono = { version = "0.4", features = ["serde"] }
+# Time authority: jiff 1.x — the successor crate to the unmaintained chrono
+# (RUSTSEC-2026-0543, cured by the migration). The workspace surface is
+# clock-only (grep-proven): `Timestamp::now()` wall-clock instants typed as
+# `jiff::Timestamp` — zone-independent by construction, so UTC is explicit in
+# the type (the strict behavioral match for the former `DateTime<Utc>`); the
+# `serde` feature keeps the RFC 3339 wire format. Determinism: no process-TZ
+# environment lookup (unlike a `Zoned::now()` mapping), same clock read.
+jiff = { version = "1", features = ["serde"] }
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
 lru = "0.18"
