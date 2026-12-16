@@ -61,7 +61,7 @@ impl EdgeMaterial {
     /// exercised even though the generator can only produce ECDSA keys).
     ///
     /// # Errors
-    /// [`HttptestError`] when key generation or self-signing fails.
+    /// [`crate::HttptestError`] when key generation or self-signing fails.
     pub fn generate_loopback() -> Result<Self, crate::HttptestError> {
         let key = rcgen::KeyPair::generate()
             .map_err(|_| crate::HttptestError::Tls("edge ECDSA keygen failed".to_string()))?;
@@ -112,7 +112,7 @@ impl EdgeMaterial {
     /// asserted by the boot state and by the CI setup job.
     ///
     /// # Errors
-    /// [`HttptestError`] is never returned here; the hash is total.
+    /// [`crate::HttptestError`] is never returned here; the hash is total.
     #[must_use]
     pub fn leaf_fingerprint_hex(&self) -> String {
         use sha2::{Digest, Sha256};
@@ -150,7 +150,7 @@ impl FabricMaterial {
     /// a client identity.
     ///
     /// # Errors
-    /// [`HttptestError`] when the CA refuses a shape (typed, loud).
+    /// [`crate::HttptestError`] when the CA refuses a shape (typed, loud).
     pub fn generate() -> Result<Self, crate::HttptestError> {
         let ca = InternalCa::generate_with_common_name(DEV_FABRIC_CA_CN, DEV_CA_VALIDITY_SECS)?;
         let server_sans = vec![DEV_FABRIC_SERVER_CN.to_string(), "127.0.0.1".to_string()];
@@ -215,7 +215,7 @@ impl BootMaterial {
     /// Provision everything for one throwaway boot.
     ///
     /// # Errors
-    /// [`HttptestError`].
+    /// [`crate::HttptestError`].
     pub fn generate() -> Result<Self, crate::HttptestError> {
         let edge = EdgeMaterial::generate_loopback()?;
         let fabric = FabricMaterial::generate()?;
