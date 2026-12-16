@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "daf-core"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "async-trait",
  "chrono",
@@ -613,7 +613,7 @@ dependencies = [
 
 [[package]]
 name = "daf-crypto"
-version = "0.3.4"
+version = "0.3.5"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",

@@ -1,6 +1,8 @@
 [package]
 name = "daf-core"
-version.workspace = true
+# 0.3.5 band: carries the `thesix =0.6.2` row to the index (see the
+# workspace Cargo.toml note) so daf-application 0.3.4 and the tail resolve.
+version = "0.3.5"
 edition.workspace = true
 license.workspace = true
 description = "Core traits, types, and error envelopes for the Data Access Factory (DAF)"

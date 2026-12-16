@@ -51,7 +51,10 @@ hex = "0.4"
 # generation-bump/invalidate API; 0.6.1 adds the generation/continuity
 # contract on the same base surface (default = no redis/sled/oxigraph
 # features) — unchanged for the wrapper, re-verified at the site. A published
-# build pins `=0.6.1`; the local sibling path keeps the two side-by-side.
+# build pins `=0.6.2` (the daf-crypto 0.3.5 + daf-core 0.3.5 band carries it
+# to the index; the 0.3.4 wave pinned `=0.6.1`, which is what kept the tail
+# crates' 0.3.4 lines from ever resolving against the registry); the local
+# sibling path keeps the two side-by-side.
 thesix = { path = "../theSix", version = "=0.6.2", default-features = false, features = ["pqc"] }
 # Agentic runtime: rig 0.48 release candidate, exact pin per the
 # crypto/framework rule — the wrapper's semantics follow the pinned upstream,
@@ -106,9 +109,17 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 # daf-resilience is the tokio-free primitives leaf (publish FIRST alongside
 # daf-crypto — it has no sibling dependencies); daf-crypto is the leaf below
 # daf-core, daf-six the façade above it; daf-agents sits at the top.
+#
+# 0.3.5 band (2026-12-16): daf-crypto + daf-core re-publish with the six row
+# their index manifests need — the 0.3.4 index rows pinned `thesix =0.6.1`,
+# so every tail crate publishing alongside the workspace's `=0.6.2` row
+# (daf-messaging 0.3.4 first) hit an unresolvable dual pin and the live
+# publish timer failed its tick on the same. `version = "0.3.5"` (a caret
+# range) keeps the workspace-internal pairing exact and lets the published
+# manifests still resolve any 0.3.x peer.
 daf-resilience = { path = "crates/daf-resilience", version = "0.1.0" }
-daf-crypto = { path = "crates/daf-crypto", version = "0.3.4" }
-daf-core = { path = "crates/daf-core", version = "0.3.4" }
+daf-crypto = { path = "crates/daf-crypto", version = "0.3.5" }
+daf-core = { path = "crates/daf-core", version = "0.3.5" }
 daf-six = { path = "crates/daf-six", version = "0.3.4" }
 daf-repository = { path = "crates/daf-repository", version = "0.3.4" }
 daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.4" }

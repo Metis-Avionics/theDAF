@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **The publish timer's tail band: `daf-crypto` + `daf-core` re-banded 0.3.5.**
+  The 0.3.4 index rows of both crates pin `thesix =0.6.1` as *normal* rows —
+  published 16:00–16:21 on 2026-12-15, before the workspace's thesix row healed
+  to `=0.6.2` (97a9a79). Every tail crate publishing afterwards alongside that
+  `=0.6.2` row carries an unresolvable dual pin: `daf-messaging` 0.3.4's
+  manifest (dev `thesix =0.6.2`, normal `daf-crypto ^0.3.4` → index 0.3.4 →
+  `thesix =0.6.1`) is the first casualty, journal-proven by the live
+  metis-publish unit failing its tick on exactly that conflict
+  (2026-12-16T00:00Z). daf-crypto 0.3.5 + daf-core 0.3.5 re-publish with
+  `thesix =0.6.2` index rows; the queue (crypto → core → six → runtime →
+  repository → algorithms → resilience → **messaging** → application → http →
+  ffi → agents) self-heals in order. This is the same dual-pin disease the
+  platform-pins wave killed in mitred — at the *index* level now: the
+  registry's thesix lines agree with the workspace's (0.6.2), and the
+  sibling-path workaround has no registry half left to contradict.
+
 ### Added
 - **Docs wave: real cargo docs for the crates.io batch.** `missing_docs = "warn"`
   as a workspace lint with the sweep driven to **zero** across all 12 crates (lib
