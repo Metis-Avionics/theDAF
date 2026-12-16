@@ -2575,6 +2575,8 @@ dependencies = [
 [[package]]
 name = "thesix"
 version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24d2fccb0fbc0b0068d8318a1b8aa5c650dc3e33b9a50cefbbf7dfe4885b20ca"
 dependencies = [
  "aes-gcm",
  "async-trait",
