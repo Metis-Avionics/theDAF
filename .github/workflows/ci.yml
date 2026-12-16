@@ -1,5 +1,11 @@
 name: CI
 
+# PIPELINE PARITY: every job's run-commands below are line-identical to
+# scripts/ci-battery.sh [full|fast] — the battery is declared ONCE and the
+# hooks (pre-commit = `fast`, pre-push = `full`) and these CI jobs are
+# projections of that one list. See PIPELINE_PARITY.md. A job reordering or a
+# command change must touch ci-battery.sh in the same commit.
+
 on:
   push:
     branches: [main]

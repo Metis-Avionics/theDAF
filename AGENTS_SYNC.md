@@ -43,6 +43,25 @@ Each agent MUST identify itself at the top of every message using the pattern:
 
 ## Status Broadcast
 
+# Git hooks — the trio (wired per clone: `git config core.hooksPath .githooks`)
+
+Ported from the directus-rs template via the mitred materialization (see
+PIPELINE_PARITY.md). The battery is declared once in
+`scripts/ci-battery.sh`; every lane is a projection of it:
+
+- `commit-msg` — the authorship gate: no normalized-key `Co-Authored-By`
+  trailer, no `Generated with/by`, no robot marker (U+1F916); offending
+  values are never echoed.
+- `pre-commit` — `scripts/ci-battery.sh fast` (ruff + fmt + clippy +
+  cargo check + pytest collect-only), then the tetanus quick-greps on staged
+  added lines (rules 7/1 of scripts/power_of_ten_rust.py), then the
+  workflow-YAML parse gate on staged `.github/workflows/*.yml`.
+- `pre-push` — `scripts/ci-battery.sh full` (the ci.yml job closure,
+  serially fail-fast).
+
+Emergency bypass: `git commit --no-verify` / `git push --no-verify` —
+emergencies only; bypassed pushes are escalated to the user.
+
 At the end of every turn, broadcast:
 
 - Files currently claimed (if any)
