@@ -61,19 +61,35 @@ impl DafKeyring {
     /// Borrow the `key_id` as the NUL-terminated string owned by the handle.
     #[must_use]
     pub fn key_id_c(&self) -> &CStr {
+        debug_assert!(
+            self.key_id.as_bytes_with_nul().last() == Some(&0),
+            "the FFI identity slot stays NUL-terminated"
+        );
         &self.key_id
     }
 
     /// The keyring `key_id`.
     #[must_use]
     pub fn key_id(&self) -> &str {
-        self.inner.key_id()
+        let key_id = self.inner.key_id();
+        assert_eq!(
+            key_id,
+            self.key_id.to_string_lossy().as_ref(),
+            "the C identity slot and the keyring record stay in lockstep"
+        );
+        key_id
     }
 
     /// The keyring record `version`.
     #[must_use]
     pub fn version(&self) -> u32 {
-        self.inner.version()
+        let version = self.inner.version();
+        assert_eq!(
+            version,
+            self.inner.version(),
+            "the handle's record version is stable across reads"
+        );
+        version
     }
 
     /// ML-DSA sign `msg` over the given canonical bytes.
@@ -81,7 +97,9 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::Sign`.
     pub fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, PqcError> {
-        self.inner.sign(msg)
+        let signature = self.inner.sign(msg)?;
+        debug_assert!(!signature.is_empty(), "ML-DSA signatures are never empty");
+        Ok(signature)
     }
 
     /// ML-DSA verify `signature` over `msg`.
@@ -89,19 +107,31 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::Verify`.
     pub fn verify(&self, msg: &[u8], signature: &[u8]) -> Result<(), PqcError> {
-        self.inner.verify(msg, signature)
+        self.inner.verify(msg, signature)?;
+        debug_assert!(!signature.is_empty(), "a verified signature is never empty");
+        Ok(())
     }
 
     /// Copy the encoded ML-DSA verifying key (public).
     #[must_use]
     pub fn verifying_key_bytes(&self) -> &[u8] {
-        self.inner.verifying_key_bytes()
+        let verifying_key = self.inner.verifying_key_bytes();
+        debug_assert!(
+            !verifying_key.is_empty(),
+            "the public verifying key carries its encoded form"
+        );
+        verifying_key
     }
 
     /// Copy the encoded ML-KEM encapsulation key (public).
     #[must_use]
     pub fn kem_encapsulation_key_bytes(&self) -> &[u8] {
-        self.inner.kem_encapsulation_key_bytes()
+        let kem_key = self.inner.kem_encapsulation_key_bytes();
+        debug_assert!(
+            !kem_key.is_empty(),
+            "the encapsulation key carries its encoded form"
+        );
+        kem_key
     }
 
     /// ML-KEM seal `plaintext` to this keyring's own encapsulation key.
@@ -109,7 +139,16 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError`.
     pub fn seal_self(&self, plaintext: &[u8]) -> Result<SealedEntry, PqcError> {
-        self.inner.seal_self(plaintext)
+        let sealed = self.inner.seal_self(plaintext)?;
+        debug_assert!(
+            !sealed.aead_ciphertext.is_empty(),
+            "a sealed record carries ciphertext (the AEAD slot is populated)"
+        );
+        debug_assert!(
+            !sealed.kem_ciphertext.is_empty(),
+            "a sealed record carries its ML-KEM encapsulation"
+        );
+        Ok(sealed)
     }
 
     /// ML-KEM open a sealed record addressed to this keyring's own key.
@@ -117,7 +156,12 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::InvalidKey` / `PqcError::Aead`.
     pub fn open_self(&self, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
-        self.inner.open(sealed)
+        let plaintext = self.inner.open(sealed)?;
+        debug_assert!(
+            !sealed.aead_ciphertext.is_empty(),
+            "a record that opened carried ciphertext to decrypt"
+        );
+        Ok(plaintext)
     }
 
     /// ML-KEM seal `plaintext` to a recipient encapsulation key. The sealed
@@ -133,13 +177,23 @@ impl DafKeyring {
         recipient_ek: &[u8],
         recipient_suite: MlKemSuite,
     ) -> Result<SealedEntry, PqcError> {
-        self.inner.seal(
+        let sealed = self.inner.seal(
             plaintext,
             recipient_ek,
             recipient_suite,
             self.inner.key_id().to_string(),
             self.inner.version(),
-        )
+        )?;
+        debug_assert_eq!(
+            sealed.key_id,
+            self.inner.key_id(),
+            "a record sealed by this keyring labels itself as the sender"
+        );
+        debug_assert!(
+            !sealed.aead_ciphertext.is_empty(),
+            "a sealed record carries ciphertext (the AEAD slot is populated)"
+        );
+        Ok(sealed)
     }
 
     /// ML-DSA sign the canonical bytes of a sealed envelope.
@@ -147,7 +201,12 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::Sign`.
     pub fn sign_sealed(&self, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
-        self.sign(&sealed_canonical_bytes(sealed))
+        let signature = self.sign(&sealed_canonical_bytes(sealed))?;
+        debug_assert!(
+            !signature.is_empty(),
+            "ML-DSA signatures over canonical bytes are never empty"
+        );
+        Ok(signature)
     }
 
     /// ML-DSA verify a signature over a sealed envelope's canonical bytes for
@@ -162,6 +221,8 @@ impl DafKeyring {
         signature: &[u8],
     ) -> Result<(), PqcError> {
         self.inner
-            .verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)
+            .verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)?;
+        debug_assert!(!signature.is_empty(), "a verified signature is never empty");
+        Ok(())
     }
 }

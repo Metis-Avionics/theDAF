@@ -18,7 +18,6 @@
 //!
 //! There is deliberately no second definition of anything here — a façade that
 //! redefines is a fork that drifts.
-#![forbid(unsafe_code)]
 
 pub use daf_core::{
     CacheError, DafCache, DafCacheExt, DafCacheValue, Generation, MokaCache, cache_context,

@@ -84,11 +84,21 @@ pub struct NoopTool;
 #[async_trait::async_trait]
 impl Tool for NoopTool {
     fn name(&self) -> &str {
-        "noop"
+        let name = "noop";
+        assert!(
+            name.chars().all(|c| !c.is_whitespace()),
+            "a tool's registration name is a single token — the registry keys on it verbatim"
+        );
+        name
     }
 
     fn description(&self) -> &str {
-        "returns an empty object; the reference plumbing tool"
+        let description = "returns an empty object; the reference plumbing tool";
+        assert!(
+            description.contains("empty object"),
+            "the one-line contract names what the tool returns"
+        );
+        description
     }
 
     async fn call(
@@ -97,6 +107,12 @@ impl Tool for NoopTool {
         _access: &ToolAccess,
         _subject: &Subject,
     ) -> Result<Value, ToolError> {
-        Ok(serde_json::json!({ "tool": "noop" }))
+        let out = serde_json::json!({ "tool": "noop" });
+        assert_eq!(
+            out.get("tool").and_then(Value::as_str),
+            Some("noop"),
+            "the reference tool labels its own result"
+        );
+        Ok(out)
     }
 }

@@ -956,7 +956,13 @@ impl WorkerPool {
     pub fn dispatch(&self, envelope: JobEnvelope) -> Result<DispatchOutcome, WorkerDispatchError> {
         // The core's gate ladder owns every decision (shutdown, reserved
         // lane, fabric identity parity, deadline): it is the typed reject
-        // the reserved-lane proof pins, so the wrapper pre-asserts nothing.
+        // the reserved-lane proof pins, so the wrapper pre-asserts nothing —
+        // except the lane's own seal: a dispatched envelope names a sealing
+        // key, like the queue lane it rides.
+        debug_assert!(
+            !envelope.sealed.key_id.is_empty(),
+            "a dispatched envelope names its sealing key"
+        );
         let mut core = self.lock_core()?;
         core.dispatch(envelope, unix_now_seconds())
     }

@@ -65,12 +65,21 @@ impl<'a> DerCursor<'a> {
             encoded: &src[..end],
             body: &src[hdr_total..end],
         };
+        assert_eq!(
+            elem.encoded.len(),
+            hdr_total + payload,
+            "a parsed element is exactly header plus payload"
+        );
         self.rest = &src[end..];
         Some(elem)
     }
 
     /// Elements over `elem`'s content (children of a constructed element).
     pub fn children<'b>(&self, elem: &'b DerElem<'a>) -> DerCursor<'b> {
+        debug_assert!(
+            elem.body.len() <= elem.encoded.len(),
+            "a child cursor scans only inside the element's encoding"
+        );
         DerCursor::new(elem.body)
     }
 }
@@ -158,6 +167,10 @@ fn spki_raw<'b>(spki: &DerElem<'b>) -> Result<&'b [u8], IdentityError> {
 
 /// The SPKI algId OID content bytes.
 fn spki_alg_oid<'b>(spki: &DerElem<'b>) -> Result<&'b [u8], IdentityError> {
+    debug_assert!(
+        !spki.body.is_empty(),
+        "an SPKI element that reached the algId walk carries content"
+    );
     let mut children = DerCursor::new(spki.body);
     let algid = children
         .next()
@@ -319,5 +332,7 @@ fn two(d: &[char], at: usize) -> Result<u32, IdentityError> {
 fn four(d: &[char], at: usize) -> Result<u32, IdentityError> {
     let m = two(d, at)?;
     let l = two(d, at + 2)?;
-    Ok(m * 100 + l)
+    let year = m * 100 + l;
+    debug_assert!(year < 10_000, "a four-digit year stays inside four digits");
+    Ok(year)
 }

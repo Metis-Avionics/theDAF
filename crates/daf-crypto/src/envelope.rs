@@ -16,6 +16,16 @@ pub fn sealed_canonical_bytes(sealed: &SealedEntry) -> Vec<u8> {
     canon.extend_from_slice(&sealed.aead_ciphertext);
     canon.extend_from_slice(sealed.key_id.as_bytes());
     canon.extend_from_slice(&sealed.version.to_be_bytes());
+    debug_assert!(
+        canon.len()
+            == sealed.kem_ciphertext.len() + sealed.aead_ciphertext.len() + sealed.key_id.len() + 4,
+        "the canonical encoding is exactly the pinned composition"
+    );
+    debug_assert_eq!(
+        &canon[canon.len() - 4..],
+        &sealed.version.to_be_bytes(),
+        "the canonical encoding closes with the big-endian version"
+    );
     canon
 }
 
@@ -24,7 +34,12 @@ pub fn sealed_canonical_bytes(sealed: &SealedEntry) -> Vec<u8> {
 /// # Errors
 /// `PqcError::Sign` when ML-DSA signing fails.
 pub fn sign_sealed(keyring: &Keyring, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
-    keyring.sign(&sealed_canonical_bytes(sealed))
+    let signature = keyring.sign(&sealed_canonical_bytes(sealed))?;
+    debug_assert!(
+        !signature.is_empty(),
+        "ML-DSA signatures over canonical bytes are never empty"
+    );
+    Ok(signature)
 }
 
 /// ML-DSA verify `signature` over the canonical bytes of `sealed`,
@@ -39,7 +54,9 @@ pub fn verify_sealed(
     signer_key_id: &str,
     signature: &[u8],
 ) -> Result<(), PqcError> {
-    keyring.verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)
+    keyring.verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)?;
+    debug_assert!(!signature.is_empty(), "a verified signature is never empty");
+    Ok(())
 }
 
 /// Encode a sealed record as JSON — the portable byte form crossing the C
@@ -48,7 +65,12 @@ pub fn verify_sealed(
 /// # Errors
 /// `serde_json::Error` when serialization fails.
 pub fn sealed_to_json(sealed: &SealedEntry) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(sealed)
+    let bytes = serde_json::to_vec(sealed)?;
+    debug_assert!(
+        !bytes.is_empty(),
+        "a serialized sealed record is never empty"
+    );
+    Ok(bytes)
 }
 
 /// Decode a sealed record from its JSON byte form.
@@ -56,7 +78,12 @@ pub fn sealed_to_json(sealed: &SealedEntry) -> Result<Vec<u8>, serde_json::Error
 /// # Errors
 /// `serde_json::Error` when the bytes are not a sealed record.
 pub fn sealed_from_json(bytes: &[u8]) -> Result<SealedEntry, serde_json::Error> {
-    serde_json::from_slice(bytes)
+    let sealed = serde_json::from_slice(bytes)?;
+    debug_assert!(
+        !bytes.is_empty(),
+        "a record that decodes came from non-empty bytes"
+    );
+    Ok(sealed)
 }
 
 /// Construct + sign a [`SignedEntry`] — the one routing point for daf-core's
@@ -71,7 +98,16 @@ pub fn sign_entry(
     generation: u64,
     tenant: String,
 ) -> Result<SignedEntry, PqcError> {
-    SignedEntry::sign(keyring, payload, key, generation, tenant)
+    let entry = SignedEntry::sign(keyring, payload, key, generation, tenant)?;
+    debug_assert_eq!(
+        entry.generation, generation,
+        "a signed entry carries the caller's generation"
+    );
+    debug_assert!(
+        !entry.signature.is_empty(),
+        "a freshly signed entry carries its ML-DSA signature"
+    );
+    Ok(entry)
 }
 
 /// Verify a [`SignedEntry`] before any use — fail closed.
@@ -80,5 +116,10 @@ pub fn sign_entry(
 /// `PqcError::Verify` on a tampered payload or signature,
 /// `PqcError::UnknownKey` when the signing key is not trusted.
 pub fn verify_entry(keyring: &Keyring, entry: &SignedEntry) -> Result<(), PqcError> {
-    entry.verify(keyring)
+    entry.verify(keyring)?;
+    debug_assert!(
+        !entry.signature.is_empty(),
+        "a verified entry carries its ML-DSA signature"
+    );
+    Ok(())
 }

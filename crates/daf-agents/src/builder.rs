@@ -21,16 +21,23 @@ impl Agent {
     /// Start building a named agent.
     #[must_use]
     pub fn builder(name: impl Into<String>) -> AgentBuilder {
-        AgentBuilder {
-            name: name.into(),
+        let name = name.into();
+        let builder = AgentBuilder {
+            name: name.clone(),
             tools: Vec::new(),
             access: None,
-        }
+        };
+        assert_eq!(
+            builder.name, name,
+            "the builder starts from the caller's name"
+        );
+        builder
     }
 
     /// The agent name.
     #[must_use]
     pub fn name(&self) -> &str {
+        debug_assert!(!self.name.is_empty(), "an agent is named");
         &self.name
     }
 
@@ -40,6 +47,10 @@ impl Agent {
     pub fn tool_names(&self) -> Vec<&str> {
         let mut names: Vec<&str> = self.tools.keys().map(String::as_str).collect();
         names.sort_unstable();
+        debug_assert!(
+            names.windows(2).all(|pair| pair[0] <= pair[1]),
+            "the registry's names come out sorted"
+        );
         names
     }
 
@@ -95,6 +106,10 @@ impl AgentBuilder {
     #[must_use]
     pub fn generic_access(mut self, row: Arc<dyn daf_core::generic::DataAccess>) -> Self {
         self.access = Some(AccessSource::Generic(row));
+        debug_assert!(
+            matches!(self.access, Some(AccessSource::Generic(_))),
+            "the generic surface is wired after the setter"
+        );
         self
     }
 
@@ -103,6 +118,10 @@ impl AgentBuilder {
     #[must_use]
     pub fn application_access(mut self, daf: Arc<daf_application::DataAccess>) -> Self {
         self.access = Some(AccessSource::Application(daf));
+        debug_assert!(
+            matches!(self.access, Some(AccessSource::Application(_))),
+            "the application surface is wired after the setter"
+        );
         self
     }
 

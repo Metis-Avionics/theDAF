@@ -29,9 +29,7 @@
 //! runtime; the envelope primitives come from the pinned `thesix =0.6.0`
 //! (`thesix::crypto`, `pqc` default-on) and the certificate stack from the
 //! pinned rcgen/aws-lc-rs pair (see the workspace pins).
-
-#![forbid(unsafe_code)]
-
+//!
 pub mod envelope;
 pub mod identity;
 pub mod keyring;

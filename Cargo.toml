@@ -23,6 +23,13 @@ members = [
 # Warn, not deny, so the sweep stays verifiable without leaning on a blanket
 # `allow` to hide anything.
 missing_docs = "warn"
+# The compile-level prohibition on `unsafe` is ONE workspace placement (the
+# PoT ratchet's own contract): every crate that opts into the workspace lints
+# forbids `unsafe` at compile time, so the FFI-free crates carry the guarantee
+# as a build property instead of a per-lib.rs attribute line. daf-ffi is the
+# ONE sanctioned unsafe boundary (the parity C ABI); it declares its own
+# `[lints]` table and does not inherit this row.
+unsafe_code = "forbid"
 
 [workspace.package]
 version = "0.3.4"

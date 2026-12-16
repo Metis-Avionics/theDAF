@@ -21,8 +21,13 @@ tokio.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[lints]
-workspace = true
+[lints.rust]
+# The ONE sanctioned unsafe boundary (the parity C ABI): this crate carries
+# real `unsafe` by design, so it does NOT inherit the workspace
+# `unsafe_code = "forbid"` row — a forbid cannot be re-allowed inside the
+# crate. The missing_docs row is restated here at the posture the workspace
+# table defines (warn), so the docs.rs contract is unchanged.
+missing_docs = "warn"
 # docs.rs posture (2026-12-15 decision): the all-features rustdoc build with
 # `-D warnings` passes locally for the whole workspace, and the only optional
 # feature dependencies (loom, token-bucket toggle) are pure Rust — so the

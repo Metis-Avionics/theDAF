@@ -48,6 +48,10 @@ impl Deref for IssuedIdentity {
     type Target = IdentityMaterial;
 
     fn deref(&self) -> &Self::Target {
+        debug_assert!(
+            !self.material.chain.is_empty(),
+            "an issued identity always carries its CA root in the chain"
+        );
         &self.material
     }
 }
@@ -56,7 +60,12 @@ impl InternalCa {
     /// Generate the root: fresh ML-DSA-65 key, self-signed CA certificate with
     /// a `valid_secs` lifetime starting now.
     pub fn generate(valid_secs: u64) -> Result<Self, IdentityError> {
-        Self::generate_with_common_name(DEFAULT_CA_CN, valid_secs)
+        let ca = Self::generate_with_common_name(DEFAULT_CA_CN, valid_secs)?;
+        debug_assert!(
+            ca.root_not_before_unix <= ca.root_not_after_unix,
+            "the root's validity window is ordered"
+        );
+        Ok(ca)
     }
 
     /// Generate a named root. Fabric-scoped CA names keep the issuer/subject
@@ -140,12 +149,21 @@ impl InternalCa {
         prior: &IssuedIdentity,
         valid_secs: u64,
     ) -> Result<IssuedIdentity, IdentityError> {
-        self.issue(
+        let issued = self.issue(
             prior.record.role,
             prior.record.common_name.clone(),
             &prior.record.san_names,
             valid_secs,
-        )
+        )?;
+        assert_eq!(
+            issued.record.common_name, prior.record.common_name,
+            "a reissue preserves the record's subject"
+        );
+        assert_eq!(
+            issued.record.role, prior.record.role,
+            "a reissue preserves the record's role"
+        );
+        Ok(issued)
     }
 
     /// Assemble the [`IdentityMaterial`] for an issued leaf.
@@ -159,6 +177,14 @@ impl InternalCa {
     ) -> Result<IssuedIdentity, IdentityError> {
         let leaf_cert = MlDsa65Certificate::from_der(leaf.der().to_vec())?;
         let (not_before, not_after) = leaf_cert.validity()?;
+        debug_assert!(
+            not_before <= not_after,
+            "an issued leaf's validity window is ordered"
+        );
+        debug_assert!(
+            !self.root.der().is_empty(),
+            "the issuing CA's root certificate carries its DER"
+        );
         Ok(IssuedIdentity {
             record: Record {
                 role,
@@ -177,28 +203,51 @@ impl InternalCa {
 
     /// The root certificate (the fabric trust anchor).
     pub fn root_certificate(&self) -> &MlDsa65Certificate {
+        debug_assert!(
+            self.root.der().first() == Some(&0x30),
+            "the root trust anchor is a DER SEQUENCE"
+        );
         &self.root
     }
 
     /// The root's PEM (for out-of-process trust distribution).
     pub fn root_pem(&self) -> String {
-        self.root.pem()
+        let pem = self.root.pem();
+        debug_assert!(
+            pem.starts_with("-----BEGIN CERTIFICATE-----"),
+            "the root PEM opens with its RFC 7468 marker"
+        );
+        pem
     }
 
     /// The root key's PKCS8 DER — a secret action: distributing the root key
     /// to peer CA hosts is an explicit operator decision, so there is no
     /// implicit accessor. The material never appears in `Debug`.
     pub fn root_key_pkcs8_der(&self) -> Vec<u8> {
-        self.root_key.serialize_pkcs8_der()
+        let der = self.root_key.serialize_pkcs8_der();
+        debug_assert!(
+            !der.is_empty() && der.first() == Some(&0x30),
+            "the root key's PKCS8 is a non-empty DER SEQUENCE"
+        );
+        der
     }
 
     /// The root key's PKCS8 PEM.
     pub fn root_key_pkcs8_pem(&self) -> String {
-        self.root_key.serialize_pkcs8_pem()
+        let pem = self.root_key.serialize_pkcs8_pem();
+        debug_assert!(
+            pem.starts_with("-----BEGIN PRIVATE KEY-----"),
+            "the root key's PEM opens with its RFC 7468 marker"
+        );
+        pem
     }
 
     /// `(not_before, not_after)` of the root.
     pub fn root_validity(&self) -> (u64, u64) {
+        debug_assert!(
+            self.root_not_before_unix <= self.root_not_after_unix,
+            "the root's validity window stays ordered"
+        );
         (self.root_not_before_unix, self.root_not_after_unix)
     }
 }
@@ -209,6 +258,11 @@ fn root_params(
     not_before: u64,
     not_after: u64,
 ) -> Result<rcgen::CertificateParams, IdentityError> {
+    debug_assert!(!cn.is_empty(), "the root's common name is non-empty");
+    debug_assert!(
+        not_before <= not_after,
+        "the root's params window is ordered"
+    );
     let mut params = rcgen::CertificateParams::default();
     params
         .distinguished_name

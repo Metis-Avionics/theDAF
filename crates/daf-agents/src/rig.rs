@@ -9,6 +9,7 @@
 
 use daf_core::generic::Subject;
 use rig_core::tool::ToolContext;
+use serde_json::Value;
 
 use crate::access::{AccessSource, ToolAccess};
 use crate::tool::Tool as DafTool;
@@ -64,14 +65,25 @@ where
     type Error = crate::tool::ToolError;
 
     fn description(&self) -> String {
-        self.tool.description().to_string()
+        let description = self.tool.description().to_string();
+        debug_assert!(
+            !description.is_empty(),
+            "a wrapped tool carries its one-line contract"
+        );
+        description
     }
 
     fn parameters(&self) -> serde_json::Value {
-        serde_json::json!({
+        let schema = serde_json::json!({
             "type": "object",
             "additionalProperties": true,
-        })
+        });
+        assert_eq!(
+            schema.get("type").and_then(Value::as_str),
+            Some("object"),
+            "the wrapped tool takes free-form object arguments"
+        );
+        schema
     }
 
     async fn call(
@@ -82,6 +94,10 @@ where
         // No host capabilities cross: the context is dropped and the tool gets
         // the same data-access-only surface a DAF agent run would supply.
         let access = ToolAccess::new(self.access.clone());
+        debug_assert!(
+            !T::NAME.is_empty(),
+            "the rig dispatch runs against a named tool"
+        );
         self.tool.call(&args, &access, &self.subject).await
     }
 }

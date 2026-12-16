@@ -30,6 +30,11 @@ pub fn encode(label: &str, der: &[u8]) -> String {
     out.push_str(label);
     out.push_str(END_MARK);
     out.push('\n');
+    debug_assert!(
+        out.starts_with(&format!("{BEGIN}{label}{END_MARK}\n"))
+            && out.ends_with(&format!("{END}{label}{END_MARK}\n")),
+        "the encoded section opens and closes with its RFC 7468 markers"
+    );
     out
 }
 
@@ -117,20 +122,33 @@ pub fn decode_bundle(sections: &str, label: &str) -> Result<Vec<Vec<u8>>, Identi
 
 /// Is every line either blank, a PEM marker, or base64?
 fn skipped_is_sections_or_base64(skipped: &str) -> bool {
-    skipped.lines().all(|line| {
+    let verdict = skipped.lines().all(|line| {
         let line = line.trim();
         line.is_empty()
             || line.starts_with("-----BEGIN")
             || line.starts_with("-----END")
             || is_base64_line(line)
-    })
+    });
+    debug_assert!(
+        verdict || !skipped.is_empty(),
+        "an empty skipped tail is vacuously section-or-base64"
+    );
+    verdict
 }
 
 fn is_base64_line(line: &str) -> bool {
-    line.is_empty()
+    let verdict = line.is_empty()
         || line
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=');
+    debug_assert!(
+        verdict
+            || line
+                .bytes()
+                .any(|b| !b.is_ascii_alphanumeric() && b != b'+' && b != b'/' && b != b'='),
+        "a rejected base64 line carries a character outside the corpus"
+    );
+    verdict
 }
 
 #[cfg(test)]
@@ -143,8 +161,14 @@ mod tests {
         let pem = encode("CERTIFICATE", &der);
         assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
         assert!(pem.ends_with("-----END CERTIFICATE-----\n"));
-        assert_eq!(decode("CERTIFICATE", &pem).unwrap(), der);
-        assert_eq!(decode_bundle(&pem, "CERTIFICATE").unwrap(), vec![der]);
+        match decode("CERTIFICATE", &pem) {
+            Ok(parsed) => assert_eq!(parsed, der),
+            Err(e) => panic!("decode re-parses its own encoding: {e:?}"),
+        }
+        match decode_bundle(&pem, "CERTIFICATE") {
+            Ok(bundle) => assert_eq!(bundle, vec![der]),
+            Err(e) => panic!("decode_bundle re-parses its own encoding: {e:?}"),
+        }
     }
 
     #[test]
@@ -153,12 +177,15 @@ mod tests {
         let b = encode("PRIVATE KEY", &[9, 8]);
         let c = encode("CERTIFICATE", &[4]);
         let bundle = format!("{a}{b}{c}");
-        let certs = decode_bundle(&bundle, "CERTIFICATE").unwrap();
+        let certs = match decode_bundle(&bundle, "CERTIFICATE") {
+            Ok(certs) => certs,
+            Err(e) => panic!("bundle decode in label order: {e:?}"),
+        };
         assert_eq!(certs, vec![vec![1, 2, 3], vec![4]]);
-        assert_eq!(
-            decode_bundle(&bundle, "PRIVATE KEY").unwrap(),
-            vec![vec![9, 8]]
-        );
+        match decode_bundle(&bundle, "PRIVATE KEY") {
+            Ok(keys) => assert_eq!(keys, vec![vec![9, 8]]),
+            Err(e) => panic!("private-key section decodes: {e:?}"),
+        }
     }
 
     #[test]
