@@ -475,6 +475,18 @@ jobs:
           path: findings/
         continue-on-error: true # zero artifacts (all scans skipped/failed) is decided below, loudly
 
+      # v4 layout-proof: multi-path uploads re-root their archive at the
+      # common ancestor, so an artifact carrying `findings/x.json` +
+      # `report_json.json` lands NESTED at findings/findings/x.json. Flatten
+      # LOUDLY (evidence-preserving: everything matching the artifact name
+      # glob comes up to findings/), then assert.
+      - name: Flatten the ingested artifact layout (loud)
+        run: |
+          set -x
+          find findings -type f | sort
+          find findings -name 'findings-*.json' -exec mv -f {} findings/ \; 2>/dev/null || true
+          ls -la findings/
+
       - name: The run must have produced at least one findings artifact
         run: |
           if ! ls findings/findings-*.json >/dev/null 2>&1; then
