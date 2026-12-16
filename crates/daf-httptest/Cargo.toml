@@ -22,9 +22,10 @@ thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Boot timestamps + `generated_at` emission instants are the only clock reads
-# (rendered route bodies stay clock-free — see surface.rs). chrono rides the
-# reviewed RUSTSEC-2026-0543 exception row (deny.toml [advisories].ignore).
-chrono.workspace = true
+# (rendered route bodies stay clock-free — see surface.rs). jiff is the
+# workspace time authority (the chrono→jiff migration, PR #65); `Timestamp`
+# is the typed wall-clock instant, UTC-explicit, RFC 3339 on the wire.
+jiff.workspace = true
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "macros", "time"] }
 # Serve-loop plumbing, pinned with the stack exactly like daf-http's own
 # dev-deps rows (the provider stays aws_lc_rs inside the pinned rustls).

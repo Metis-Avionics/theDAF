@@ -102,11 +102,16 @@ impl From<daf_http::tls::TlsError> for HttptestError {
 
 /// The UTC `YYYY-MM-DDTHH:MM:SSZ` instant — the only clock format this lane
 /// emits (the schema's `generated_at` pattern). Rendered route bodies stay
-/// clock-free; this is for boot state and emission envelopes only.
+/// clock-free; this is for boot state and emission envelopes only. jiff is
+/// the workspace time authority; the read rounds to the second and displays
+/// as RFC 3339 with the trailing `Z` (zone-independent by construction).
 #[must_use]
 pub fn now_rfc3339z() -> String {
-    let stamped = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
-    let rendered = stamped.to_string();
+    let rounded = jiff::Timestamp::now().round(jiff::Unit::Second);
+    let rendered = match rounded {
+        Ok(stamped) => stamped.to_string(),
+        Err(_rounding) => "1970-01-01T00:00:00Z".to_string(),
+    };
     debug_assert!(
         rendered.len() == 20 && rendered.ends_with('Z'),
         "generated_at format matches the schema pattern"
