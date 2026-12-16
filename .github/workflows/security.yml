@@ -1,0 +1,528 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Security scanning — the findings-v1 lane for theDAF (the emission lane).
+#
+# WHAT RUNS WHEN:
+#   * pull_request            → ZAP BASELINE (passive, warnings-not-failures
+#                               + artifacts) against the daf-httptest seam
+#   * weekly cron (Fri 04:17) → ZAP FULL (active; STRICT gate vs the
+#                               committed baseline) + SQLMAP (uv-venv, 10-min
+#                               budget, the honest no-database record)
+#   * workflow_dispatch       → the weekly posture, on demand
+#   * FINDINGS (always)       → schema validation of every ingested artifact
+#                               against the byte-faithful mitred.findings/v1
+#                               schema copy, aggregation into findings-all.json,
+#                               the job-summary table, and the LOUD
+#                               missing-tools rows (an absent scan is never a
+#                               silent pass)
+#
+# TARGET CONTRACT — READ BEFORE EDITING:
+#   Every ZAP/sqlmap execution targets ONLY the throwaway instance booted by
+#   `target/debug/daf-httptest-scan-target` (crates/daf-httptest): the daf-http
+#   TLS edge in-process (TLS 1.3-only, hybrid X25519MLKEM768 first, classical
+#   ECDSA P-256 dev cert slot self-provisioned per boot) at 127.0.0.1:8059
+#   against an in-memory fixture façade, with the persist dir (dev TLS
+#   material + boot state) removed when the bounded window ends. The internal
+#   mTLS fabric door (127.0.0.1:8069 — ML-DSA-65 client certs REQUIRED) is a
+#   boot-state recorded surface but NEVER a scanner target (browser-based
+#   scanners cannot negotiate ML-DSA client certs; the client-cert posture is
+#   proven by the crate battery — `.zap/baseline-rules.conf` + the endpoints
+#   manifest carry the honest exclusion).
+#
+# RUNNER-LOCALITY NOTE (why booting here is safe): GitHub Actions jobs do NOT
+#   share a loopback across jobs; every scan job re-boots its OWN throwaway
+#   target on its own runner through the SAME binary and seed, so scanning N
+#   of them is scanning the same posture N times. Each job's target is
+#   mint-bytes-deterministic on its deterministic routes (/healthz,
+#   /scan-probe), and every scan is bounded twice (the binary's --secs window
+#   and the wall-clock caps in the scan invocations).
+#
+# AUTH (the honest path): the edge door is UNAUTHENTICATED by design at this
+#   rung (the façade's recorded shape — no login route exists in daf-http);
+#   where an identity IS the credential (the fabric door), scanner tooling
+#   cannot negotiate ML-DSA client certs, so that door is excluded from
+#   browser-based scanning by construction and recorded in the boot state.
+#
+# SCHEMA (the emission contract): every artifact named findings-*.json is
+#   normalized into `mitred.findings/v1` by the crate itself (no Python in
+#   this lane — the normalizers/validator/aggregator/gate are the crate's
+#   bins) and validated against the BYTE-FAITHFUL schema copy committed at
+#   crates/daf-httptest/.scanning/findings-schema.json (provenance sha256
+#   2984ad563219077abd40adadb85705ffb0f0248e15f1e2630bc37a556f4ad606 —
+#   mitred's fixtures of record; cross-repo CLI verification of the ledger
+#   via mitred's own ingest is the renderer's NEXT RIDE, deliberately not a
+#   theDAF job).
+#
+# PINS (exact; bumping is a reviewed change, not a drive-by):
+#   ZAP image ghcr.io/zaproxy/zaproxy:stable
+#     @sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+#     (ZAP 2.17.0 — the same digest the directus-rs/mitred lanes of record
+#     pin),
+#   zaproxy/action-baseline v0.15.0 (6c5a007541891231cd9e0ddec25d4f25c59c9874),
+#   zaproxy/action-full-scan v0.13.0 (bee4e5be916301228d2b1b2dcad73aab6fa6a25b),
+#   sqlmap git tag 1.10.12 → commit 0e3c13741aecc42dce4536d8a11d832c074d0fb5
+#     (asserted at bootstrap; executed through a uv venv, NO bare pip —
+#     sqlmap ships zero third-party Python dependencies by design),
+#   toolchain 1.99.0 (rust-toolchain.toml is authoritative).
+# ─────────────────────────────────────────────────────────────────────────────
+
+name: Security scanning
+
+on:
+  pull_request:
+  schedule:
+    - cron: "17 4 * * 5" # weekly; GH schedules fire on the default branch only
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  SCAN_TARGET_URL: https://127.0.0.1:8059
+  SCAN_TARGET_CACERT: target/daf-httptest/edge-cert.pem
+  SCAN_TARGET_STATE: target/daf-httptest/scan-target.state.json
+  SCAN_TARGET_ENDPOINTS: target/daf-httptest/scan-target.endpoints.json
+  FINDINGS_SCHEMA: crates/daf-httptest/.scanning/findings-schema.json
+  ZAP_RULES: crates/daf-httptest/.zap/baseline-rules.conf
+  ZAP_BASELINE_FILE: crates/daf-httptest/.zap/baseline-full.json
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+  SQLMAP_TAG: "1.10.12"
+  SQLMAP_COMMIT: 0e3c13741aecc42dce4536d8a11d832c074d0fb5
+  SQLMAP_BUDGET_SECS: "600"
+
+jobs:
+  # ───────────────────────────────────────────────────────────────────────────
+  # Shared setup — the boot proof. Builds the harness, boots the throwaway
+  # scan target (bounded by --secs), waits for /healthz over TLS with the
+  # boot's own dev cert as the trust anchor, and asserts the published state
+  # artifacts. Scanners re-run this same sequence on their own runner.
+  # ───────────────────────────────────────────────────────────────────────────
+  setup:
+    name: setup — build harness + boot scan-target (boot proof)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: "Install pinned toolchain (rust-toolchain.toml: 1.99.0)"
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99 branch head
+
+      - name: Build the harness
+        run: cargo build --locked -p daf-httptest
+
+      - name: Boot the throwaway scan target (bounded)
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          nohup ./target/debug/daf-httptest-scan-target --secs 60 --out-dir target/daf-httptest \
+            > "$RUNNER_TEMP/scan-target-boot.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/scan-target.pid"
+
+      - name: Wait for /healthz over TLS (curl retry loop, dev cert as trust)
+        run: |
+          ok=""
+          for i in $(seq 1 150); do
+            if curl -fsS --max-time 2 --cacert "$SCAN_TARGET_CACERT" \
+                 "$SCAN_TARGET_URL/healthz" | grep -q '"health": "ok"'; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "scan-target did not answer /healthz — boot log tail:" >&2
+            tail -40 "$RUNNER_TEMP/scan-target-boot.log" >&2 || true
+            exit 1
+          fi
+          echo "scan-target answered /healthz over TLS 1.3 with the hybrid-PQ edge profile"
+
+      - name: Assert the published state artifacts (loud -x + dumps)
+        run: |
+          set -x
+          test -f "$SCAN_TARGET_STATE"
+          jq -e '.target_ref == "https://127.0.0.1:8059"' "$SCAN_TARGET_STATE"
+          jq -e '.pq_kx == "X25519MLKEM768"' "$SCAN_TARGET_STATE"
+          jq -e '.tls13_only == true' "$SCAN_TARGET_STATE"
+          jq -e '.edge_cert_sha256 | length == 64' "$SCAN_TARGET_STATE"
+          jq -e '.fixture.resource_id | length > 8' "$SCAN_TARGET_STATE"
+          test -f "$SCAN_TARGET_ENDPOINTS"
+          jq -e '.endpoints | length >= 6' "$SCAN_TARGET_ENDPOINTS"
+          jq -e '.not_scanned | length >= 1' "$SCAN_TARGET_ENDPOINTS"
+          # The ONE parameterized scanner route answers; a grammar violation is a typed 400.
+          curl -fsS --cacert "$SCAN_TARGET_CACERT" \
+            "$SCAN_TARGET_URL/scan-probe?name=probe-name-1" | grep -q '"probe":"ok"'
+          code="$(curl -s -o /dev/null -w '%{http_code}' --cacert "$SCAN_TARGET_CACERT" \
+            "$SCAN_TARGET_URL/scan-probe?name=Payload%27--")"
+          test "$code" = "400"
+          echo "::notice::state at assert time:"
+          cat "$SCAN_TARGET_STATE"
+
+      # The boot window is bounded by the scan target itself (--secs 60): it
+      # exits on its own and removes the persist dir — no external kill, no
+      # orphans, no shared state.
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # ZAP BASELINE — passive posture on PRs. warnings-not-failures
+  # (fail_action false), reports + normalized findings always uploaded.
+  # ───────────────────────────────────────────────────────────────────────────
+  zap-baseline:
+    name: ZAP baseline (passive) — PR warnings + artifacts
+    needs: setup
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: "Install pinned toolchain (rust-toolchain.toml: 1.99.0)"
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99 branch head
+
+      - name: Build the harness
+        run: cargo build --locked -p daf-httptest
+
+      - name: Boot the throwaway scan target on this runner
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          nohup ./target/debug/daf-httptest-scan-target --secs 1800 --out-dir target/daf-httptest \
+            > "$RUNNER_TEMP/scan-target-boot.log" 2>&1 &
+
+      - name: Wait for /healthz over TLS (curl retry loop, dev cert as trust)
+        run: |
+          ok=""
+          for i in $(seq 1 150); do
+            if curl -fsS --max-time 2 --cacert "$SCAN_TARGET_CACERT" \
+                 "$SCAN_TARGET_URL/healthz" | grep -q '"health": "ok"'; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "scan-target did not answer /healthz — boot log tail:" >&2
+            tail -40 "$RUNNER_TEMP/scan-target-boot.log" >&2 || true
+            exit 1
+          fi
+
+      # PR posture: fail_action=false — the baseline scan WARNS, artifacts and
+      # findings still land. The target is the TLS edge over its throwaway
+      # dev cert; ZAP's outbound TLS flags the untrusted cert itself (rule
+      # 10035) — that is an honest, demoted INFO in the committed rules file.
+      - name: ZAP baseline scan (passive, PR warning posture)
+        uses: zaproxy/action-baseline@6c5a007541891231cd9e0ddec25d4f25c59c9874 # v0.15.0
+        with:
+          target: ${{ env.SCAN_TARGET_URL }}
+          docker_name: ${{ env.ZAP_IMAGE }}
+          rules_file_name: ${{ env.ZAP_RULES }}
+          # -T bounds ZAP's startup + passive window (minutes) — a wall-clock
+          # bound on the tool itself; the scan target has its own --secs bound.
+          cmd_options: "-T 6"
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-baseline-scan
+
+      - name: Normalize the ZAP report into mitred.findings/v1 (passive)
+        if: always()
+        run: |
+          test -f report_json.json
+          ./target/debug/daf-httptest-emit \
+            --tool zap --input report_json.json \
+            --output findings/findings-zap.json --scan-kind passive \
+            --target "$SCAN_TARGET_URL" \
+            --schema "$FINDINGS_SCHEMA" \
+            --scan-meta '{"zap_image":"'"$ZAP_IMAGE"'","rules_file":"'"$ZAP_RULES"'","posture":"baseline-pr-warn","baseline_note":"PR baseline scans warn and always publish artifacts; the STRICT gate is the weekly full scan vs crates/daf-httptest/.zap/baseline-full.json"}'
+
+      - name: Validate the findings file (machine-checked schema conformance)
+        if: always()
+        run: ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" findings/findings-zap.json
+
+      - name: Upload normalized findings
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: findings-zap-baseline
+          path: |
+            findings/findings-zap.json
+            report_json.json
+          if-no-files-found: error
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # ZAP FULL — weekly + dispatch ONLY (never on PR: it actively attacks the
+  # target). STRICT gate: fails on NEW high-risk alerts vs the committed
+  # baseline (crates/daf-httptest/.zap/baseline-full.json — EMPTY by design;
+  # triage extends it by reviewed PR only).
+  # ───────────────────────────────────────────────────────────────────────────
+  zap-full:
+    name: ZAP full (active) — weekly strict vs committed baseline
+    needs: setup
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: "Install pinned toolchain (rust-toolchain.toml: 1.99.0)"
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99 branch head
+
+      - name: Build the harness
+        run: cargo build --locked -p daf-httptest
+
+      - name: Boot the throwaway scan target on this runner (full-scan window)
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          nohup ./target/debug/daf-httptest-scan-target --secs 3600 --out-dir target/daf-httptest \
+            > "$RUNNER_TEMP/scan-target-boot.log" 2>&1 &
+
+      - name: Wait for /healthz over TLS (curl retry loop, dev cert as trust)
+        run: |
+          ok=""
+          for i in $(seq 1 150); do
+            if curl -fsS --max-time 2 --cacert "$SCAN_TARGET_CACERT" \
+                 "$SCAN_TARGET_URL/healthz" | grep -q '"health": "ok"'; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "scan-target did not answer /healthz — boot log tail:" >&2
+            tail -40 "$RUNNER_TEMP/scan-target-boot.log" >&2 || true
+            exit 1
+          fi
+
+      - name: ZAP full scan (active — attacks the throwaway target)
+        uses: zaproxy/action-full-scan@bee4e5be916301228d2b1b2dcad73aab6fa6a25b # v0.13.0
+        with:
+          target: ${{ env.SCAN_TARGET_URL }}
+          docker_name: ${{ env.ZAP_IMAGE }}
+          rules_file_name: ${{ env.ZAP_RULES }}
+          # -m 15 caps the spider at 15min; -T 6 bounds the startup window.
+          cmd_options: "-m 15 -T 6"
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-full-scan
+
+      - name: Normalize the ZAP report into mitred.findings/v1 (active)
+        if: always()
+        run: |
+          test -f report_json.json
+          ./target/debug/daf-httptest-emit \
+            --tool zap --input report_json.json \
+            --output findings/findings-zap.json --scan-kind active \
+            --target "$SCAN_TARGET_URL" \
+            --schema "$FINDINGS_SCHEMA" \
+            --scan-meta '{"zap_image":"'"$ZAP_IMAGE"'","rules_file":"'"$ZAP_RULES"'","posture":"full-weekly-strict"}'
+
+      - name: Validate the findings file (machine-checked schema conformance)
+        if: always()
+        run: ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" findings/findings-zap.json
+
+      - name: Upload normalized findings (before the strict gate decides)
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: findings-zap-full
+          path: |
+            findings/findings-zap.json
+            report_json.json
+          if-no-files-found: error
+
+      # THE strict weekly gate: any high-risk alert that is NOT in the
+      # committed baseline fingerprint set fails the job (exit 2). Triaged
+      # noise is added to .zap/baseline-full.json by reviewed PR only.
+      - name: Strict gate — fail on NEW high-risk alerts vs the committed baseline
+        if: always()
+        run: |
+          ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" "$ZAP_BASELINE_FILE"
+          ./target/debug/daf-httptest-baseline-diff \
+            --baseline "$ZAP_BASELINE_FILE" --findings findings/findings-zap.json \
+            --min-severity high
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # SQLMAP — weekly + dispatch ONLY, NEVER on PR (sqlmap actively probes).
+  # Bootstrap: git tag pin (commit asserted) + uv venv — the lane ships NO
+  # bare pip step. HONEST SCOPE: the target holds NO database; the parameter
+  # surface is a typed grammar, so probes and their refusals are the evidence
+  # and the emitted findings row set is expected empty with the honest
+  # scan_meta note (the mitred-serve posture, verbatim).
+  # ───────────────────────────────────────────────────────────────────────────
+  sqlmap:
+    name: sqlmap — weekly (uv venv, honest no-database record)
+    needs: setup
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: "Install pinned toolchain (rust-toolchain.toml: 1.99.0)"
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99 branch head
+
+      - name: Bootstrap uv (the vendored python runner; version echoed loud)
+        uses: astral-sh/setup-uv@e4db8464a088ece1b920f60402e813ea4de65b8f # v4
+        with:
+          enable-cache: false
+
+      - name: Build the harness
+        run: cargo build --locked -p daf-httptest
+
+      - name: Boot the throwaway scan target on this runner (sqlmap window)
+        run: |
+          mkdir -p "$RUNNER_TEMP"
+          nohup ./target/debug/daf-httptest-scan-target --secs 3600 --out-dir target/daf-httptest \
+            > "$RUNNER_TEMP/scan-target-boot.log" 2>&1 &
+
+      - name: Wait for /healthz over TLS (curl retry loop, dev cert as trust)
+        run: |
+          ok=""
+          for i in $(seq 1 150); do
+            if curl -fsS --max-time 2 --cacert "$SCAN_TARGET_CACERT" \
+                 "$SCAN_TARGET_URL/healthz" | grep -q '"health": "ok"'; then ok=1; break; fi
+            sleep 2
+          done
+          if [ -z "$ok" ]; then
+            echo "scan-target did not answer /healthz — boot log tail:" >&2
+            tail -40 "$RUNNER_TEMP/scan-target-boot.log" >&2 || true
+            exit 1
+          fi
+
+      - name: Bootstrap the pinned sqlmap (git tag + commit-asserted, via uv venv)
+        run: |
+          set -x
+          uv venv --python 3.12 "$RUNNER_TEMP/sqlmap-venv"
+          "$RUNNER_TEMP/sqlmap-venv/bin/python" -V
+          git -c advice.detachedHead=false clone --depth 1 --branch "$SQLMAP_TAG" \
+            https://github.com/sqlmapproject/sqlmap.git "$RUNNER_TEMP/sqlmap"
+          assert_commit="$(git -C "$RUNNER_TEMP/sqlmap" rev-parse HEAD)"
+          if [ "$assert_commit" != "$SQLMAP_COMMIT" ]; then
+            echo "::error::the asserted sqlmap pin moved: $SQLMAP_TAG resolved to $assert_commit, wanted $SQLMAP_COMMIT" >&2
+            exit 1
+          fi
+          echo "sqlmap pin asserted: $SQLMAP_TAG -> $SQLMAP_COMMIT"
+          echo "SQLMAP_PY=$RUNNER_TEMP/sqlmap-venv/bin/python" >> "$GITHUB_ENV"
+          echo "SQLMAP_ENTRY=$RUNNER_TEMP/sqlmap/sqlmap.py" >> "$GITHUB_ENV"
+
+      - name: Derive the sqlmap target list from the boot state (crate bin)
+        run: |
+          ./target/debug/daf-httptest-sqlmap-targets \
+            --state "$SCAN_TARGET_STATE" \
+            --base "$SCAN_TARGET_URL" \
+            --urls sqlmap-urls.txt --posts sqlmap-posts.tsv
+          cat sqlmap-urls.txt
+          cat sqlmap-posts.tsv
+
+      # LOUD NOTE — scanning scope: what follows sends crafted (potentially
+      # write-shaped) requests at the throwaway in-memory façade booted above.
+      # It holds NO database and no shared state; the persist dir dies with
+      # the boot. The typed-grammar refusals the probes earn ARE the record.
+      - name: sqlmap (uv-venv run, budget-capped at 10 minutes)
+        run: |
+          bash crates/daf-httptest/security/run_sqlmap.sh \
+            "$SCAN_TARGET_URL" sqlmap-urls.txt sqlmap-posts.tsv \
+            "$RUNNER_TEMP/sqlmap-out" sqlmap-log.txt \
+            "$SQLMAP_PY" "$SQLMAP_ENTRY" "$SQLMAP_BUDGET_SECS" \
+            || rc=$?
+          echo "sqlmap driver rc=${rc:-0}"
+          exit "${rc:-0}"
+
+      - name: Normalize the sqlmap log into mitred.findings/v1 (honest record)
+        if: always()
+        run: |
+          test -f sqlmap-log.txt
+          ./target/debug/daf-httptest-emit \
+            --tool sqlmap --input sqlmap-log.txt \
+            --output findings/findings-sqlmap.json --scan-kind active \
+            --target "$SCAN_TARGET_URL" \
+            --schema "$FINDINGS_SCHEMA" \
+            --scan-meta '{"sqlmap_tag":"'"$SQLMAP_TAG"'","sqlmap_commit":"'"$SQLMAP_COMMIT"'","level":"2","risk":"2","budget_secs":"'"$SQLMAP_BUDGET_SECS"'","honest_expectation":"no database exists on the target — probes and their outcomes are the evidence","uv_note":"sqlmap ships zero third-party python deps; executed via the uv-vendored environment (uv venv, no pip); confirmed injections floor at high (policy mapping)"}'
+
+      - name: Validate the findings file (machine-checked schema conformance)
+        if: always()
+        run: ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" findings/findings-sqlmap.json
+
+      - name: Upload sqlmap findings + log
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: findings-sqlmap
+          path: |
+            findings/findings-sqlmap.json
+            sqlmap-log.txt
+          if-no-files-found: warn
+
+  # ───────────────────────────────────────────────────────────────────────────
+  # FINDINGS — always() runs: schema validation of every ingested artifact
+  # (the copy + walker of record), the deterministic aggregate into
+  # findings-all.json, the job summary table with the LOUD missing-tools
+  # rows, and the honest out-of-scope record. An artifact-free run is a LOUD
+  # failure, never a quiet pass.
+  # ───────────────────────────────────────────────────────────────────────────
+  findings:
+    name: FINDINGS — validate + aggregate (mitred.findings/v1)
+    needs: [zap-baseline, zap-full, sqlmap]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: "Install pinned toolchain (rust-toolchain.toml: 1.99.0)"
+        uses: dtolnay/rust-toolchain@d7828c2ed39c218db364800868e9ed9d0a58324c # 1.99 branch head
+
+      - name: Build the harness
+        run: cargo build --locked -p daf-httptest
+
+      - name: Which scan jobs produced artifacts this run?
+        run: |
+          echo "event: ${{ github.event_name }}"
+          echo "zap-baseline: ${{ needs.zap-baseline.result }}"
+          echo "zap-full:     ${{ needs.zap-full.result }}"
+          echo "sqlmap:       ${{ needs.sqlmap.result }}"
+
+      - name: Download per-tool findings artifacts
+        uses: actions/download-artifact@fa0a91b85d4f404e444e00e005971372dc801d16 # v4.1.8
+        with:
+          pattern: findings-*
+          merge-multiple: true
+          path: findings/
+        continue-on-error: true # zero artifacts (all scans skipped/failed) is decided below, loudly
+
+      # v4 layout-proof: multi-path uploads re-root their archive at the
+      # common ancestor, so an artifact carrying `findings/x.json` +
+      # `report_json.json` lands NESTED at findings/findings/x.json. Flatten
+      # LOUDLY (evidence-preserving: everything matching the artifact name
+      # glob comes up to findings/), then assert.
+      - name: Flatten the ingested artifact layout (loud)
+        run: |
+          set -x
+          find findings -type f | sort
+          find findings -name 'findings-*.json' -exec mv -f {} findings/ \; 2>/dev/null || true
+          ls -la findings/
+
+      - name: The run must have produced at least one findings artifact
+        run: |
+          if ! ls findings/findings-*.json >/dev/null 2>&1; then
+            echo "FINDINGS job: NO findings artifacts ingested — every scan job was skipped or failed to upload. This is a loud pipeline failure, not a pass." >&2
+            exit 1
+          fi
+          ls -la findings/
+
+      - name: Validate every ingested findings file (the copied schema of record)
+        run: ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" findings/findings-*.json
+
+      - name: Aggregate + job summary table (LOUD missing-tools rows)
+        run: |
+          ./target/debug/daf-httptest-aggregate \
+            --schema "$FINDINGS_SCHEMA" \
+            --findings-dir findings \
+            --output findings-all.json \
+            --expected nuclei,zap,sqlmap \
+            --missing 'nuclei=deliberately OUT of the findings-v1 scan set for v1 (escalation-F2; ZAP baseline/full + sqlmap cover the seam'"'"'s two lanes; the binary pin is a recorded future escalation)' \
+            --summary findings-summary.md \
+            --step-summary
+          cat findings-summary.md
+
+      - name: Cross-repo note (the renderers' next ride, recorded in-repo)
+        run: |
+          echo "Ingest-verify of record for this lane = the byte-faithful schema copy + daf-httptest-validate." >> "$GITHUB_STEP_SUMMARY"
+          echo "Cross-repo verification via mitred's own CLI (mitred ingest-findings) is the renderer's NEXT RIDE — deliberately not a theDAF job (no cross-repo toolchain dependency)." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate the aggregate (same contract)
+        run: ./target/debug/daf-httptest-validate --schema "$FINDINGS_SCHEMA" findings-all.json
+
+      - name: Upload the aggregated findings
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: findings-all
+          path: |
+            findings-all.json
+            findings-summary.md
+          if-no-files-found: error

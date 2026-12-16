@@ -1,0 +1,10 @@
+[INFO] testing connection to the target URL
+[INFO] heuristic (basic) test shows that GET parameter 'name' might be injectable (possible "--" usage)
+---
+GET https://127.0.0.1:8059/scan-probe?name=probe-1 (GET)
+Parameter: name (GET)
+    Type: boolean-based blind
+    Title: OR boolean-based blind - WHERE or HAVING clause
+    Payload: name=-1' OR 3*2*1=6 AND 000000=000000 -- 
+---
+[INFO] all tested parameters do not appear to be injectable

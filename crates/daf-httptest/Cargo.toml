@@ -1,0 +1,55 @@
+[package]
+name = "daf-httptest"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "In-process loopback test harness for the daf-http TLS edge: the security-lane scan target and the mitred.findings/v1 emission seam (theDAF findings-v1 lane)"
+repository.workspace = true
+keywords = ["data-access", "http", "testing", "security"]
+
+[dependencies]
+# The edge under test is the PRODUCTION façade: daf-http owns the axum router
+# and TLS profiles; this crate is a harness AROUND those public exports
+# (nothing in daf-http/…-crypto/…-agents is edited by this lane — the
+# POT-RATCHET lane owns those sources; any missing export is an escalation).
+daf-core.workspace = true
+daf-crypto.workspace = true
+daf-repository.workspace = true
+daf-application.workspace = true
+daf-http.workspace = true
+axum = { version = "0.7", features = ["macros"] }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Boot timestamps + `generated_at` emission instants are the only clock reads
+# (rendered route bodies stay clock-free — see surface.rs). jiff is the
+# workspace time authority (the chrono→jiff migration, PR #65); `Timestamp`
+# is the typed wall-clock instant, UTC-explicit, RFC 3339 on the wire.
+jiff.workspace = true
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "macros", "time"] }
+# Serve-loop plumbing, pinned with the stack exactly like daf-http's own
+# dev-deps rows (the provider stays aws_lc_rs inside the pinned rustls).
+tokio-rustls.workspace = true
+rustls-pki-types.workspace = true
+# The hyper-1 serve shape daf-http's own wire tests pin (TowerToHyperService
+# rides the "service" feature of hyper-util).
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["client", "http1", "server", "tokio", "service"] }
+# Dev-cert self-provisioning (the recorded future recipe): edge ECDSA P-256
+# self-signed + the fabric identities come from daf-crypto's internal CA.
+rcgen = { version = "=0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+sha2.workspace = true
+
+[dev-dependencies]
+# The TLS 1.2 rejection test needs a TLS 1.2-capable CLIENT; this feature is
+# enabled for tests only — the shipped profiles cannot request TLS 1.2 (the
+# configured versions are TLS 1.3-only and the `tls12` feature stays off in
+# the library build), exactly like daf-http's own test suite.
+rustls = { version = "=0.23.49", default-features = false, features = [
+    "aws_lc_rs", "std", "logging", "prefer-post-quantum", "tls12",
+] }
+# The fabric-seam client (MtlsConnector) rides daf-messaging's profile types.
+daf-messaging.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,4 @@
+[INFO] testing connection to the target URL
+[INFO] URI parameter '#1*' does not seem to be injectable
+[INFO] testing parameter 'name'
+[INFO] all tested parameters do not appear to be injectable
