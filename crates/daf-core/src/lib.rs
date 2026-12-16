@@ -259,7 +259,7 @@ pub struct QueryResult {
     /// Algorithm cost evidence, when an algorithm ran.
     pub algorithm_stats: Option<AlgorithmStats>,
     /// When the result was produced.
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -276,7 +276,7 @@ pub struct MutationResult {
     /// A machine-readable failure class, when known.
     pub error_type: Option<String>,
     /// When the mutation concluded.
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
