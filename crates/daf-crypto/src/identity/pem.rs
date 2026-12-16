@@ -1,0 +1,181 @@
+//! PEM codec for the identity surface (private keys, public keys, certs).
+//! Encoding matches rcgen's `pem` output; decoding is ours. Typed errors, no
+//! panic — a PEM that is not exactly one well-formed section is an error,
+//! never a partial accept.
+
+use base64::Engine as _;
+
+use super::IdentityError;
+
+/// `-----BEGIN <label>-----` … base64 … `-----END <label>-----` (RFC 7468).
+const BEGIN: &str = "-----BEGIN ";
+const END: &str = "-----END ";
+const END_MARK: &str = "-----";
+
+/// Encode `der` into a PEM section. Folding is the canonical 64-character
+/// form; the base64 engine's output is ASCII by construction.
+pub fn encode(label: &str, der: &[u8]) -> String {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let b64 = engine.encode(der);
+    let mut out = String::with_capacity(BEGIN.len() + label.len() + 5 + b64.len() + 80);
+    out.push_str(BEGIN);
+    out.push_str(label);
+    out.push_str(END_MARK);
+    out.push('\n');
+    for chunk in b64.as_bytes().chunks(64) {
+        out.push_str(&String::from_utf8_lossy(chunk));
+        out.push('\n');
+    }
+    out.push_str(END);
+    out.push_str(label);
+    out.push_str(END_MARK);
+    out.push('\n');
+    out
+}
+
+/// A decoded section plus the byte offset just past its END marker.
+struct DecodedSection {
+    der: Vec<u8>,
+    consumed_end: usize,
+}
+
+/// Locate and decode the first section with exactly `label`; no trailer rule
+/// (bundle iteration re-uses this).
+fn decode_section(label: &str, input: &str) -> Result<DecodedSection, IdentityError> {
+    let bad = |why: &'static str| IdentityError::Pem(why);
+    let begin = format!("{BEGIN}{label}{END_MARK}");
+    let end = format!("{END}{label}{END_MARK}");
+    let start = input
+        .find(&begin)
+        .ok_or_else(|| bad("no section for label"))?;
+    let after_header = start + begin.len();
+    let rest = input
+        .get(after_header..)
+        .ok_or_else(|| bad("truncated header"))?;
+    let stop = rest.find(&end).ok_or_else(|| bad("no END marker"))?;
+    let payload = rest.get(..stop).ok_or_else(|| bad("truncated section"))?;
+    let consumed_end = after_header + stop + end.len();
+    let compact: String = payload.chars().filter(|c| !c.is_whitespace()).collect();
+    if compact.is_empty() {
+        return Err(bad("empty section"));
+    }
+    let engine = base64::engine::general_purpose::STANDARD;
+    let der = engine
+        .decode(compact.as_bytes())
+        .map_err(|_| bad("invalid base64 payload"))?;
+    Ok(DecodedSection { der, consumed_end })
+}
+
+/// Decode a single-document PEM: the named section must be the only content.
+pub fn decode(label: &str, input: &str) -> Result<Vec<u8>, IdentityError> {
+    let bad = |why: &'static str| IdentityError::Pem(why);
+    let wanted = format!("{BEGIN}{label}{END_MARK}");
+    // A different section appearing first means the caller handed us a bundle.
+    if let Some(first) = input.find(BEGIN)
+        && !input[first..].starts_with(&wanted)
+    {
+        return Err(bad("bundle starts with a different section"));
+    }
+    let section = decode_section(label, input)?;
+    let trailer = input.get(section.consumed_end..).unwrap_or_default();
+    if !trailer.trim().is_empty() {
+        return Err(bad("trailing bytes after PEM section"));
+    }
+    Ok(section.der)
+}
+
+/// Decode every section with `label`, in order, skipping other labels. Free
+/// text between sections is rejected — identity bundles carry only sections.
+pub fn decode_bundle(sections: &str, label: &str) -> Result<Vec<Vec<u8>>, IdentityError> {
+    let mut out = Vec::new();
+    let mut rest = sections;
+    while !rest.trim().is_empty() {
+        let wanted = format!("{BEGIN}{label}{END_MARK}");
+        let at = rest.find(&wanted);
+        let skipped = match at {
+            Some(a) => rest.get(..a).unwrap_or_default(),
+            None => rest,
+        };
+        if !skipped_is_sections_or_base64(skipped.trim()) {
+            return Err(IdentityError::Pem("bundle carries unlabelled text"));
+        }
+        let consumed_end = match at {
+            Some(_) => {
+                let section = decode_section(label, rest)?;
+                out.push(section.der);
+                section.consumed_end
+            }
+            None => break, // nothing more for this label
+        };
+        rest = rest.get(consumed_end..).unwrap_or_default();
+    }
+    if out.is_empty() {
+        return Err(IdentityError::Pem("no section for label"));
+    }
+    Ok(out)
+}
+
+/// Is every line either blank, a PEM marker, or base64?
+fn skipped_is_sections_or_base64(skipped: &str) -> bool {
+    skipped.lines().all(|line| {
+        let line = line.trim();
+        line.is_empty()
+            || line.starts_with("-----BEGIN")
+            || line.starts_with("-----END")
+            || is_base64_line(line)
+    })
+}
+
+fn is_base64_line(line: &str) -> bool {
+    line.is_empty()
+        || line
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'=')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pem_round_trip_matches_rcgen_form() {
+        let der = b"0123456789abcdef0123456789abcdef".to_vec();
+        let pem = encode("CERTIFICATE", &der);
+        assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
+        assert!(pem.ends_with("-----END CERTIFICATE-----\n"));
+        assert_eq!(decode("CERTIFICATE", &pem).unwrap(), der);
+        assert_eq!(decode_bundle(&pem, "CERTIFICATE").unwrap(), vec![der]);
+    }
+
+    #[test]
+    fn bundles_decode_in_order_and_skip_other_labels() {
+        let a = encode("CERTIFICATE", &[1, 2, 3]);
+        let b = encode("PRIVATE KEY", &[9, 8]);
+        let c = encode("CERTIFICATE", &[4]);
+        let bundle = format!("{a}{b}{c}");
+        let certs = decode_bundle(&bundle, "CERTIFICATE").unwrap();
+        assert_eq!(certs, vec![vec![1, 2, 3], vec![4]]);
+        assert_eq!(
+            decode_bundle(&bundle, "PRIVATE KEY").unwrap(),
+            vec![vec![9, 8]]
+        );
+    }
+
+    #[test]
+    fn decode_rejects_wrong_label_trailing_and_garbage() {
+        let pem = encode("PRIVATE KEY", &[0u8; 4]);
+        // A different section's PEM is not a CERTIFICATE.
+        assert!(matches!(
+            decode("CERTIFICATE", &pem),
+            Err(IdentityError::Pem("bundle starts with a different section"))
+        ));
+        assert!(matches!(
+            decode("PRIVATE KEY", &format!("{pem}trailing")),
+            Err(IdentityError::Pem(_))
+        ));
+        assert!(matches!(
+            decode("PRIVATE KEY", "not a pem at all\n"),
+            Err(IdentityError::Pem(_))
+        ));
+    }
+}

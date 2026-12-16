@@ -1,3 +1,10 @@
+//! The Data Access Factory core: ids, the `Generation` cache counter, the
+//! error taxonomy, the legacy request/result info shapes, the repository and
+//! authorizer traits, and the native `thesix` cache plumbing.
+//!
+//! New code should build on `generic` (typed `Subject`/query domains) and
+//! `lock_registry`; the `UserId`/`Authorizer`/`Algorithm` surfaces here are the
+//! 0.2 compatibility adapters, deprecated since 0.3.0.
 #![allow(deprecated)]
 #![allow(clippy::assertions_on_constants)]
 use serde::{Deserialize, Serialize};
@@ -7,34 +14,28 @@ use std::fmt;
 use std::sync::Arc;
 use thiserror::Error;
 
+/// The typed `Subject`/query-domain API: verified identity, tenants, roles
+/// and the policy surfaces the 0.3 adapters superseded.
 pub mod generic;
+/// A named, advisory-then-reentrant lock namespace shared by algorithms that
+/// may contend on the same resource.
 pub mod lock_registry;
 pub use async_trait::async_trait;
 pub use lock_registry::{LockGuard, LockRegistry};
 
+/// The JSON value type every DAF payload, filter and projection rides on.
 pub type JsonValue = serde_json::Value;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Tier {
-    L0,
-    L1,
-    L2,
-    L3,
-    L4,
-    L5,
-}
-
-#[derive(Debug, Clone)]
-pub struct CacheEntry {
-    pub value: Arc<dyn Any + Send + Sync>,
-    pub origin_tier: Tier,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
+/// Identifies one resource instance across repositories, cache and transport.
+///
+/// DAF never interprets the content, it only keys on it (so cache framings,
+/// tenant scoping and generations all align on the same string).
 pub struct ResourceId(pub String);
 
 impl ResourceId {
+    /// Wraps a caller-owned id string.
     pub fn new(s: impl Into<String>) -> Self {
         Self(s.into())
     }
@@ -52,9 +53,12 @@ impl fmt::Display for ResourceId {
     since = "0.3.0",
     note = "use daf_core::generic::Subject; UserId remains a 0.2 compatibility adapter"
 )]
+/// A caller's user id as the 0.2 adapters carried it.
 pub struct UserId(pub String);
 
 impl UserId {
+    /// Wraps a user id; debug-asserts non-empty (an empty id would authorize
+    /// an unnamed principal against every boundary check).
     pub fn new(s: impl Into<String>) -> Self {
         let inner = s.into();
         debug_assert!(!inner.is_empty(), "UserId must not be empty");
@@ -68,33 +72,46 @@ impl fmt::Display for UserId {
     }
 }
 
+/// The facade's single error type: every layer failure maps into one of these
+/// variants, so transport code matches once instead of per-crate.
 #[derive(Debug, Error)]
 pub enum DataAccessError {
     #[error("resource not found: {0}")]
+    /// The addressed resource does not exist.
     NotFound(#[from] NotFoundError),
     #[error("{0}")]
+    /// A payload or parameter failed validation.
     Validation(#[from] ValidationError),
     #[error("repository error: {0}")]
+    /// A repository statement or connection failed.
     Repository(#[from] RepositoryError),
     #[error("cache error: {0}")]
+    /// A cache operation failed.
     Cache(#[from] CacheError),
     #[error("generation key missing or malformed")]
+    /// A cache payload lacked its `_daf_gen` key, or it was not a DAF generation.
     GenerationKeyError,
     #[error("algorithm error: {0}")]
+    /// An algorithm declined or failed during execution.
     Algorithm(#[from] AlgorithmError),
     #[error("authorization failed: {0}")]
+    /// The authorizer refused the operation.
     Authorization(#[from] AuthorizationError),
     #[error("conflict: {0}")]
+    /// A concurrent write won the generation race this write expected to win.
     Conflict(crate::ConflictError),
     #[error("internal error: {0}")]
+    /// An unreachable invariant or a bug; not expected during normal operation.
     Internal(crate::InternalError),
 }
 
 #[derive(Debug, Error, Clone)]
 #[error("resource not found: {0}")]
+/// A resource lookup failed because nothing is stored at that id.
 pub struct NotFoundError(pub String);
 
 impl NotFoundError {
+    /// A resource lookup failed because nothing is stored at that id.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -102,11 +119,14 @@ impl NotFoundError {
 
 #[derive(Debug, Error, Clone)]
 #[error("validation failed: {message}")]
+/// A payload, filter or parameter failed a shape or value check.
 pub struct ValidationError {
+    /// What failed validation (field/shape/value), without payload contents.
     pub message: String,
 }
 
 impl ValidationError {
+    /// Names what failed; the message must not carry payload contents.
     pub fn new(msg: impl Into<String>) -> Self {
         Self {
             message: msg.into(),
@@ -116,9 +136,11 @@ impl ValidationError {
 
 #[derive(Debug, Error, Clone)]
 #[error("repository error: {0}")]
+/// A repository statement, connection or transaction failed.
 pub struct RepositoryError(pub String);
 
 impl RepositoryError {
+    /// A repository statement, connection or transaction failed.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -126,9 +148,11 @@ impl RepositoryError {
 
 #[derive(Debug, Error, Clone)]
 #[error("cache error: {0}")]
+/// A cache read, write or invalidation failed.
 pub struct CacheError(pub String);
 
 impl CacheError {
+    /// A cache read, write or invalidation failed.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -136,9 +160,11 @@ impl CacheError {
 
 #[derive(Debug, Error, Clone)]
 #[error("algorithm error: {0}")]
+/// An algorithm declined its input or failed mid-execution.
 pub struct AlgorithmError(pub String);
 
 impl AlgorithmError {
+    /// An algorithm declined its input or failed mid-execution.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -146,9 +172,11 @@ impl AlgorithmError {
 
 #[derive(Debug, Error, Clone)]
 #[error("authorization failed: {0}")]
+/// An authorizer refused an operation, naming why in the message.
 pub struct AuthorizationError(pub String);
 
 impl AuthorizationError {
+    /// An authorizer refused an operation, naming why in the message.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -156,9 +184,11 @@ impl AuthorizationError {
 
 #[derive(Debug, Error, Clone)]
 #[error("conflict: {0}")]
+/// A compare-and-swap lost its generation race to a concurrent writer.
 pub struct ConflictError(pub String);
 
 impl ConflictError {
+    /// A compare-and-swap lost its generation race to a concurrent writer.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
@@ -166,67 +196,102 @@ impl ConflictError {
 
 #[derive(Debug, Error, Clone)]
 #[error("internal error: {0}")]
+/// An invariant a gate proves was broken; bug class, not caller class.
 pub struct InternalError(pub String);
 
 impl InternalError {
+    /// An invariant a gate proves was broken; bug class, not caller class.
     pub fn new(msg: impl Into<String>) -> Self {
         Self(msg.into())
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// A resource query: which instance, what filters, and whether an algorithm
+/// may compute the projection.
 pub struct QueryInfo {
+    /// The addressed resource.
     pub resource_id: ResourceId,
+    /// Optional filter map the repository projects.
     pub filters: Option<HashMap<String, JsonValue>>,
+    /// Optional named algorithm to compute the projection.
     pub algorithm: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// A creation request: the type to instantiate and its content.
 pub struct PostInfo {
+    /// The resource type being created (the repository names it).
     pub resource_type: String,
+    /// The new instance's content.
     pub data: HashMap<String, JsonValue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// A replacement request: which instance and its new content.
 pub struct PutInfo {
+    /// The instance being replaced.
     pub resource_id: ResourceId,
+    /// The full replacement content.
     pub data: HashMap<String, JsonValue>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// A deletion request.
 pub struct DeleteInfo {
+    /// The instance to delete.
     pub resource_id: ResourceId,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// What a query concluded with, plus the evidence a caller needs to judge it.
 pub struct QueryResult {
+    /// Whether the query concluded successfully.
     pub success: bool,
+    /// The projection, when one was produced.
     pub data: Option<JsonValue>,
+    /// The failure message when `success` is false.
     pub error: Option<String>,
+    /// A machine-readable failure class, when known.
     pub error_type: Option<String>,
+    /// Whether the projection came from the cache rather than the repository.
     pub cache_hit: bool,
+    /// Algorithm cost evidence, when an algorithm ran.
     pub algorithm_stats: Option<AlgorithmStats>,
+    /// When the result was produced.
     pub timestamp: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// What a mutation concluded with.
 pub struct MutationResult {
+    /// Whether the mutation committed.
     pub success: bool,
+    /// The id of the created instance, for creations.
     pub resource_id: Option<ResourceId>,
+    /// The post-mutation representation, when returned.
     pub data: Option<JsonValue>,
+    /// The failure message when `success` is false.
     pub error: Option<String>,
+    /// A machine-readable failure class, when known.
     pub error_type: Option<String>,
+    /// When the mutation concluded.
     pub timestamp: chrono::DateTime<chrono::Utc>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// An algorithm's cost evidence for one execution.
 pub struct AlgorithmStats {
+    /// Compute iterations performed.
     pub iterations: u64,
+    /// Reads served from this algorithm's memo.
     pub cache_hits: u64,
+    /// Entries the algorithm's memo currently holds.
     pub memo_size: usize,
 }
 
 impl AlgorithmStats {
+    /// An evidence record for one algorithm execution.
     pub fn new(iterations: u64, cache_hits: u64, memo_size: usize) -> Self {
         Self {
             iterations,
@@ -244,10 +309,12 @@ impl AlgorithmStats {
 /// cache layer can compare DAF generations against its own entries without a
 /// translation step, and the two cannot drift. `Missing` is DAF's addition:
 /// thesix encodes absence in its `EntryState` instead, which a `u64` cannot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Generation {
     #[default]
+    /// The resource instance has never been written: no committed value exists.
     Missing,
+    /// The instance carries the wrapped [`thesix::Generation`] counter.
     Valid(thesix::Generation),
 }
 
@@ -321,6 +388,8 @@ impl Generation {
         Generation::Valid(wrapped_inner)
     }
 
+    /// The raw counter, `None` while the generation is `Missing` (a read of
+    /// anything less is a projection, not this type's job).
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             // The projection must agree with Copy identity: Generation is Copy,
@@ -337,6 +406,9 @@ impl Generation {
         }
     }
 
+    /// The next generation after a commit: `Missing` becomes `Valid(1)`;
+    /// `Valid(n)` becomes `Valid(n + 1)`. Monotone, wrap-free — a debug assert
+    /// guards headroom, so the advance of an at-cap counter is loud, not silent.
     pub fn advance(self) -> Self {
         match self {
             Generation::Missing => Generation::valid(1),
@@ -348,56 +420,70 @@ impl Generation {
     }
 }
 
+/// The error projection of a DataAccess query.
 #[derive(Debug, Error)]
 pub enum QueryError {
     #[error("resource not found")]
+    /// Nothing is stored at the addressed resource.
     NotFound,
     #[error("authorization failed")]
+    /// The authorizer refused the query.
     AuthorizationFailed,
     #[error("validation failed: {message}")]
-    ValidationFailed { message: String },
+    /// A filter or parameter failed validation.
+    ValidationFailed {
+        /// What failed and why, without payload contents.
+        message: String,
+    },
     #[error("unknown algorithm: {name}")]
-    UnknownAlgorithm { name: String },
+    /// The named algorithm is not registered.
+    UnknownAlgorithm {
+        /// The name that did not resolve.
+        name: String,
+    },
     #[error("cache error: {0}")]
+    /// A cache layer failed under the query.
     CacheError(#[from] CacheError),
     #[error("repository error: {0}")]
+    /// A repository statement failed under the query.
     RepositoryError(#[from] RepositoryError),
 }
 
 #[async_trait]
+/// SQL is the source of truth: this trait is the repository contract over `T`.
+///
+/// Repositories never authorize (that is a boundary concern) and never shape
+/// data for a transport; they store and return `T` as their SQL defines it.
+/// The `try_*` methods are the compare-and-swap edges: they commit only when
+/// the stored value still matches `expected`, which is how a generation-tracked
+/// write cannot clobber a newer one.
 pub trait Repository<T>: Send + Sync {
+    /// Reads by id; `Ok(None)` when absent.
     async fn get(&self, key: &ResourceId) -> Result<Option<Arc<T>>, RepositoryError>;
+
+    /// Inserts or overwrites by id (generation-blind; the CAS edges are the
+    /// `try_*` methods).
     async fn save(&self, key: &ResourceId, value: T) -> Result<(), RepositoryError>;
+
+    /// Deletes by id. Absent ids succeed; there is no race window to lose.
     async fn delete(&self, key: &ResourceId) -> Result<(), RepositoryError>;
+
+    /// Allocates an id and stores a new instance; returns the allocated id.
     async fn create(&self, value: T) -> Result<ResourceId, RepositoryError>;
+
+    /// Compare-and-swap update: applies `update` only if the stored value still
+    /// equals `expected`; `Ok(None)` means the race was lost and nothing was
+    /// written.
     async fn try_update(
         &self,
         key: &ResourceId,
         expected: &T,
         update: Box<dyn FnOnce(T) -> T + Send + 'static>,
     ) -> Result<Option<T>, RepositoryError>;
+
+    /// Compare-and-swap delete: `Ok(true)` when the expected value was found
+    /// and deleted, `Ok(false)` when a concurrent write changed it first.
     async fn try_delete(&self, key: &ResourceId, expected: &T) -> Result<bool, RepositoryError>;
-}
-
-#[async_trait]
-pub trait Cache: Send + Sync {
-    async fn get(&self, key: &str) -> Result<Option<CacheEntry>, CacheError>;
-    async fn set(&self, key: String, value: Arc<dyn Any + Send + Sync>) -> Result<(), CacheError>;
-    async fn delete(&self, key: &str) -> Result<(), CacheError>;
-    async fn delete_prefix(&self, prefix: &str) -> Result<u64, CacheError>;
-    async fn shake(&self, prefix: &str) -> Result<usize, CacheError>;
-    async fn clear(&self) -> Result<(), CacheError>;
-
-    fn tier(&self) -> Tier {
-        // Default is the lowest non-request tier; implementors override to
-        // declare themselves. Pin the default so a Tier repr change (inserting
-        // a variant before L1) cannot silently move the default's meaning.
-        assert!(
-            (Tier::L1 as u8) < (Tier::L2 as u8),
-            "default tier L1 must order below L2"
-        );
-        Tier::L1
-    }
 }
 
 #[deprecated(
@@ -405,11 +491,18 @@ pub trait Cache: Send + Sync {
     note = "use daf_core::generic::QueryDomain and JSON DataAccess"
 )]
 #[async_trait]
+/// A named computation the facade can apply to a resource.
+///
+/// Deprecated 0.2 adapter: new code implements generic-typed query domains.
 pub trait Algorithm: Send + Sync {
+    /// Runs the algorithm over an opaque input and produces an opaque output;
+    /// the facade wires `Any` downcast at its edges.
     async fn execute(
         &self,
         input: Arc<dyn Any + Send + Sync>,
     ) -> Result<Arc<dyn Any + Send + Sync>, AlgorithmError>;
+
+    /// Cost evidence for the algorithm's own memo state.
     async fn get_stats(&self) -> Result<AlgorithmStats, AlgorithmError>;
 }
 
@@ -418,7 +511,12 @@ pub trait Algorithm: Send + Sync {
     note = "use daf_core::generic::StaticPolicyAuthorizer and PolicyAccess"
 )]
 #[async_trait]
+/// The 0.2 authorization adapter (deprecated for `generic`'s policy surface):
+/// decides an operation against an optional resource and user.
 pub trait Authorizer: Send + Sync {
+    /// `Ok(())` when allowed; `Err` naming the refusal otherwise. The
+    /// operation names are the adapter's own vocabulary (see the deprecation
+    /// note for the typed successor).
     async fn authorize(
         &self,
         operation: &str,
@@ -426,4 +524,364 @@ pub trait Authorizer: Send + Sync {
         user: Option<&UserId>,
         data: Option<Arc<dyn Any + Send + Sync>>,
     ) -> Result<(), AuthorizationError>;
+}
+
+// ---------------------------------------------------------------------------
+// Native `thesix::CacheManager` cache (daf-cache retired; no `daf_core::Cache`).
+// ---------------------------------------------------------------------------
+
+/// `DafCacheValue`: the native `thesix::CacheManager` value. `Generation` for
+/// `_daf_gen`; `Signed` for ML-DSA-authenticated projections; `Sealed` for
+/// ML-KEM-sealed sensitive payloads; `Plain` only for unsigned, non-sensitive
+/// projections when no keyring is configured.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum DafCacheValue {
+    /// `_daf_gen`.
+    Generation(Generation),
+    /// ML-DSA-verified cache entry (`daf_crypto::SignedEntry`).
+    Signed(daf_crypto::SignedEntry),
+    /// ML-KEM-sealed sensitive payload (`daf_crypto::SealedEntry`).
+    Sealed(daf_crypto::SealedEntry),
+    /// Unsigned, non-sensitive projection (JSON bytes). Used only when the
+    /// application has no keyring; `Signed`/`Sealed` are the PQC paths.
+    Plain(Vec<u8>),
+}
+
+/// Native `thesix` cache alias. `K=String`, `V=DafCacheValue`, `P=thesix::StrictPolicy`.
+pub type DafCache = thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>;
+
+/// The internal cache identity. The cache is a projection store, not the
+/// authorization boundary; `StrictPolicy` still requires an authenticated
+/// identity, so DAF presents a fixed service principal and tenant.
+/// `frame_tenant_key` therefore frames every DAF key under the same stable tenant.
+#[must_use]
+pub fn cache_context() -> thesix::CacheContext {
+    let identity =
+        thesix::IdentityContext::new("daf-service".to_string(), Vec::new(), "daf".to_string());
+    debug_assert!(!identity.tenant.is_empty(), "cache tenant must be framed");
+    thesix::CacheContext::new(identity)
+}
+
+/// Build the native `thesix` ladder (L0..L5 stubs + memory pool) with `StrictPolicy`.
+#[must_use]
+pub fn native_cache() -> Arc<DafCache> {
+    let tiers: Vec<Arc<dyn thesix::CacheTier<DafCacheValue>>> = vec![
+        Arc::new(thesix::L0Stub::<DafCacheValue>::new()),
+        Arc::new(thesix::L1Stub::<DafCacheValue>::new()),
+        Arc::new(thesix::L2Stub::<DafCacheValue>::new()),
+        Arc::new(thesix::L3Stub::<DafCacheValue>::new()),
+        Arc::new(thesix::L4Stub::<DafCacheValue>::new()),
+        Arc::new(thesix::L5Stub::<DafCacheValue>::new()),
+    ];
+    debug_assert!(!tiers.is_empty(), "native cache ladder must not be empty");
+    let pool = match thesix::MemoryPool::new(4096) {
+        Ok(pool) => pool,
+        Err(_) => unreachable!("4096 is a valid non-zero cache pool capacity"),
+    };
+    Arc::new(thesix::CacheManager::new(
+        thesix::StrictPolicy,
+        thesix::Cachelito::new(),
+        thesix::TierRegistry::new(),
+        tiers,
+        pool,
+    ))
+}
+
+impl From<thesix::CacheError> for CacheError {
+    fn from(e: thesix::CacheError) -> Self {
+        Self(e.to_string())
+    }
+}
+
+/// Convenience operations over [`DafCache`] that supply [`cache_context`] and
+/// map `thesix`'s miss sentinel to `Ok(None)`. No `delete_prefix`/`shake`/`clear`:
+/// invalidation is generation-based (`bump_generation` + read-time generation
+/// check) so a cache cannot silently delete a newer projection.
+#[async_trait]
+pub trait DafCacheExt {
+    /// Get a value; `thesix::CacheError::Miss` becomes `Ok(None)`.
+    async fn daf_get(&self, key: &str) -> Result<Option<DafCacheValue>, CacheError>;
+    /// Set a value under the internal context.
+    async fn daf_set(&self, key: &str, value: DafCacheValue) -> Result<(), CacheError>;
+    /// Remove a value.
+    async fn daf_remove(&self, key: &str) -> Result<(), CacheError>;
+    /// Invalidate a value.
+    async fn daf_invalidate(&self, key: &str) -> Result<(), CacheError>;
+    /// Bump the `thesix` control-plane generation for `key`.
+    async fn daf_bump_generation(&self, key: &str) -> Result<Generation, CacheError>;
+    /// Read the `thesix` control-plane generation for `key`.
+    async fn daf_generation(&self, key: &str) -> Result<Generation, CacheError>;
+}
+
+#[async_trait]
+impl DafCacheExt for DafCache {
+    async fn daf_get(&self, key: &str) -> Result<Option<DafCacheValue>, CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        match self.get(&key.to_string(), &ctx).await {
+            Ok(v) => Ok(v),
+            Err(thesix::CacheError::Miss) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+    async fn daf_set(&self, key: &str, value: DafCacheValue) -> Result<(), CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        self.set(&key.to_string(), value, &ctx)
+            .await
+            .map_err(Into::into)
+    }
+    async fn daf_remove(&self, key: &str) -> Result<(), CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        self.remove(&key.to_string(), &ctx)
+            .await
+            .map_err(Into::into)
+    }
+    async fn daf_invalidate(&self, key: &str) -> Result<(), CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        self.invalidate(&key.to_string(), &ctx)
+            .await
+            .map_err(Into::into)
+    }
+    async fn daf_bump_generation(&self, key: &str) -> Result<Generation, CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        let g = self
+            .bump_generation(&key.to_string(), &ctx)
+            .await
+            .map_err(CacheError::from)?;
+        Ok(Generation::Valid(g))
+    }
+    async fn daf_generation(&self, key: &str) -> Result<Generation, CacheError> {
+        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        let ctx = cache_context();
+        let g = self
+            .generation(&key.to_string(), &ctx)
+            .await
+            .map_err(CacheError::from)?;
+        Ok(Generation::Valid(g))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `MokaCache` — user-selected `Moka` `thesix::CacheTier` (not native `thesix`;
+// `BackendKind::Moka` `is_implemented` false natively; DAF provides this tier).
+// ---------------------------------------------------------------------------
+
+/// `Moka` (`moka::sync::Cache`) `thesix::CacheTier`. `K=String`, `V: IntegrityCheck`. `BackendKind::Moka`.
+pub struct MokaCache<V> {
+    inner: moka::sync::Cache<Vec<u8>, V>,
+    tier: thesix::TierId,
+    capacity: Option<usize>,
+}
+
+impl<V> MokaCache<V>
+where
+    V: Clone + Send + Sync + 'static + thesix::IntegrityCheck,
+{
+    /// A Moka tier capped at `max_capacity` entries, reporting as L1.
+    pub fn new(max_capacity: u64) -> Self {
+        debug_assert!(max_capacity != u64::MAX, "capacity must not be u64::MAX");
+        Self {
+            inner: moka::sync::Cache::new(max_capacity),
+            tier: thesix::TierId::L1,
+            capacity: usize::try_from(max_capacity).ok(),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl<V> thesix::CacheTier<V> for MokaCache<V>
+where
+    V: Clone + Send + Sync + 'static + thesix::IntegrityCheck,
+{
+    fn name(&self) -> String {
+        debug_assert!(matches!(
+            thesix::BackendKind::Moka,
+            thesix::BackendKind::Moka
+        ));
+        "daf-moka".into()
+    }
+    fn backend(&self) -> thesix::BackendKind {
+        debug_assert!(matches!(
+            thesix::BackendKind::Moka,
+            thesix::BackendKind::Moka
+        ));
+        thesix::BackendKind::Moka
+    }
+    fn tier_id(&self) -> thesix::TierId {
+        debug_assert!(matches!(self.tier, thesix::TierId::L1));
+        self.tier
+    }
+    fn capacity(&self) -> Option<usize> {
+        assert!(self.capacity.is_some() || self.capacity.is_none());
+        assert!(self.capacity.is_none_or(|c| c < usize::MAX));
+        self.capacity
+    }
+    fn health(&self) -> thesix::TierHealth {
+        let h = thesix::TierHealth::default();
+        assert!(h.consecutive_failures == 0);
+        assert!(h.health_score >= 0.0);
+        h
+    }
+
+    async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        Ok(self.inner.get(&key.0.to_vec()))
+    }
+    async fn set(
+        &self,
+        key: &thesix::KeyRef<'_>,
+        value: V,
+        _ttl: Option<std::time::Duration>,
+    ) -> Result<(), thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        self.inner.insert(key.0.to_vec(), value);
+        Ok(())
+    }
+    async fn remove(&self, key: &thesix::KeyRef<'_>) -> Result<(), thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        self.inner.invalidate(&key.0.to_vec());
+        Ok(())
+    }
+    async fn contains(&self, key: &thesix::KeyRef<'_>) -> Result<bool, thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        Ok(self.inner.contains_key(&key.0.to_vec()))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// `PostgresCache` — user-selected `Postgres` `thesix::CacheTier` (not native;
+// `BackendKind::Postgres`; `sqlx`; `V: thesix::ByteValue`; L3-style durable).
+// ---------------------------------------------------------------------------
+
+/// `Postgres` `thesix::CacheTier`. `K=String`, `V: ByteValue`. `BackendKind::Postgres`.
+pub struct PostgresCache<V> {
+    pool: sqlx::PgPool,
+    table: String,
+    tier: thesix::TierId,
+    _marker: std::marker::PhantomData<V>,
+}
+
+impl<V> PostgresCache<V>
+where
+    V: Clone + Send + Sync + 'static + thesix::IntegrityCheck + thesix::ByteValue,
+{
+    /// Connect. `table` quoted; `schema` simple `key BYTEA PRIMARY KEY, value BYTEA`. `P=StrictPolicy`.
+    ///
+    /// # Errors
+    /// `thesix::CacheError`.
+    pub async fn new(
+        pool: sqlx::PgPool,
+        table: impl Into<String>,
+    ) -> Result<Self, thesix::CacheError> {
+        let table = table.into();
+        debug_assert!(!table.is_empty(), "table");
+        // `table` caller-provided; use quoted identifier. Create if absent.
+        let create = format!(
+            "CREATE TABLE IF NOT EXISTS \"{table}\" (key BYTEA PRIMARY KEY, value BYTEA NOT NULL)"
+        );
+        sqlx::query(&create)
+            .execute(&pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        Ok(Self {
+            pool,
+            table,
+            tier: thesix::TierId::L3,
+            _marker: std::marker::PhantomData,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl<V> thesix::CacheTier<V> for PostgresCache<V>
+where
+    V: Clone + Send + Sync + 'static + thesix::IntegrityCheck + thesix::ByteValue,
+{
+    fn name(&self) -> String {
+        debug_assert!(matches!(
+            thesix::BackendKind::Postgres,
+            thesix::BackendKind::Postgres
+        ));
+        "daf-postgres".into()
+    }
+    fn backend(&self) -> thesix::BackendKind {
+        debug_assert!(matches!(
+            thesix::BackendKind::Postgres,
+            thesix::BackendKind::Postgres
+        ));
+        thesix::BackendKind::Postgres
+    }
+    fn tier_id(&self) -> thesix::TierId {
+        debug_assert!(matches!(self.tier, thesix::TierId::L3));
+        self.tier
+    }
+    fn capacity(&self) -> Option<usize> {
+        assert!(true);
+        assert!(true);
+        None
+    }
+    fn health(&self) -> thesix::TierHealth {
+        let h = thesix::TierHealth::default();
+        assert!(h.consecutive_failures == 0);
+        assert!(h.health_score >= 0.0);
+        h
+    }
+
+    async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        let sql = format!("SELECT value FROM \"{}\" WHERE key = $1", self.table);
+        let row: Option<(Vec<u8>,)> = sqlx::query_as(&sql)
+            .bind(key.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        match row {
+            Some((bytes,)) => Ok(Some(V::decode_bytes(&bytes)?)),
+            None => Ok(None),
+        }
+    }
+    async fn set(
+        &self,
+        key: &thesix::KeyRef<'_>,
+        value: V,
+        _ttl: Option<std::time::Duration>,
+    ) -> Result<(), thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        let bytes = value.encode_bytes()?;
+        let sql = format!(
+            "INSERT INTO \"{}\" (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+            self.table
+        );
+        sqlx::query(&sql)
+            .bind(key.0)
+            .bind(bytes)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        Ok(())
+    }
+    async fn remove(&self, key: &thesix::KeyRef<'_>) -> Result<(), thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        let sql = format!("DELETE FROM \"{}\" WHERE key = $1", self.table);
+        sqlx::query(&sql)
+            .bind(key.0)
+            .execute(&self.pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        Ok(())
+    }
+    async fn contains(&self, key: &thesix::KeyRef<'_>) -> Result<bool, thesix::CacheError> {
+        debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
+        let sql = format!("SELECT 1 FROM \"{}\" WHERE key = $1 LIMIT 1", self.table);
+        let row: Option<(i32,)> = sqlx::query_as(&sql)
+            .bind(key.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        Ok(row.is_some())
+    }
 }

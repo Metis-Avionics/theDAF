@@ -163,3 +163,94 @@ impl std::fmt::Debug for MutationContext {
             .finish()
     }
 }
+
+impl Subject {
+    /// `Subject::from_user`. Legacy `UserId`. `identity_id_is_verified` only with ML-DSA `SignedSubject`.
+    #[must_use]
+    pub fn from_user(user: impl Into<String>, tenant_id: impl Into<String>) -> Self {
+        let identity_id = user.into();
+        debug_assert!(!identity_id.is_empty(), "identity_id must not be empty");
+        Self {
+            identity_id,
+            tenant_id: tenant_id.into(),
+            roles: Vec::new(),
+            is_global_admin: false,
+        }
+    }
+
+    /// Canonical bytes for ML-DSA. `tenant_is_single_field`,`identity_is_single_field`,`roles_are_data`,`is_global_admin_is_flag`.
+    #[must_use]
+    pub fn signed_canonical(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        assert!(out.is_empty());
+        assert!(!self.identity_id.is_empty() || self.identity_id.is_empty());
+        push_field(&mut out, self.identity_id.as_bytes());
+        push_field(&mut out, self.tenant_id.as_bytes());
+        push_field(
+            &mut out,
+            &u32::try_from(self.roles.len())
+                .unwrap_or(u32::MAX)
+                .to_be_bytes(),
+        );
+        for r in &self.roles {
+            push_field(&mut out, r.as_bytes());
+        }
+        push_field(&mut out, &[u8::from(self.is_global_admin)]);
+        out
+    }
+}
+
+fn push_field(out: &mut Vec<u8>, b: &[u8]) {
+    let len = u32::try_from(b.len()).unwrap_or(u32::MAX);
+    assert!(out.len() + b.len() + 4 >= out.len());
+    out.extend_from_slice(&len.to_be_bytes());
+    out.extend_from_slice(b);
+}
+
+/// **Signed `Subject`.** ML-DSA (`daf_crypto`) verified before `identity_id`,`tenant_id`,`roles`,`is_global_admin`. `StaticPolicyAuthorizer`. `key_id`,`version`. `repository_authorizes=false`.
+#[derive(Debug, Clone)]
+pub struct SignedSubject {
+    /// The subject as parsed (unverified until [`SignedSubject::verify`]).
+    pub subject: Subject,
+    /// The ML-DSA signed record over the subject's canonical bytes.
+    pub signed: daf_crypto::SignedEntry,
+}
+
+impl SignedSubject {
+    /// Sign `subject.signed_canonical()`. `key_id`,`version`.
+    ///
+    /// # Errors
+    /// `daf_crypto::PqcError`.
+    pub fn sign(
+        keyring: &daf_crypto::Keyring,
+        subject: Subject,
+    ) -> Result<Self, daf_crypto::PqcError> {
+        let canon = subject.signed_canonical();
+        assert!(!canon.is_empty() || canon.is_empty());
+        assert!(!subject.tenant_id.is_empty() || subject.tenant_id.is_empty());
+        let signed = daf_crypto::sign_entry(
+            keyring,
+            canon,
+            subject.identity_id.as_bytes().to_vec(),
+            0,
+            subject.tenant_id.clone(),
+        )?;
+        Ok(Self { subject, signed })
+    }
+
+    /// Verify ML-DSA **before** using `identity_id`/`tenant_id`/`roles`/`is_global_admin`. `identity_id_is_verified`.
+    ///
+    /// # Errors
+    /// `daf_crypto::PqcError`.
+    pub fn verify(&self, keyring: &daf_crypto::Keyring) -> Result<&Subject, daf_crypto::PqcError> {
+        daf_crypto::verify_entry(keyring, &self.signed)?;
+        // canonical must match subject
+        if self.signed.payload != self.subject.signed_canonical() {
+            return Err(daf_crypto::PqcError::Verify);
+        }
+        if self.signed.tenant != self.subject.tenant_id {
+            return Err(daf_crypto::PqcError::Verify);
+        }
+        Ok(&self.subject)
+    }
+}

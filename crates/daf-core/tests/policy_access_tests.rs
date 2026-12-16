@@ -1,3 +1,4 @@
+//! The generated policy struct's fail-closed access behaviour.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use async_trait::async_trait;
 use daf_core::daf_policy;

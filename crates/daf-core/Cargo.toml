@@ -1,6 +1,8 @@
 [package]
 name = "daf-core"
-version.workspace = true
+# 0.3.5 band: carries the `thesix =0.6.2` row to the index (see the
+# workspace Cargo.toml note) so daf-application 0.3.4 and the tail resolve.
+version = "0.3.5"
 edition.workspace = true
 license.workspace = true
 description = "Core traits, types, and error envelopes for the Data Access Factory (DAF)"
@@ -8,6 +10,9 @@ repository.workspace = true
 keywords = ["data-access", "repository", "cache"]
 
 [dependencies]
+sqlx = { version = "0.8", default-features = false, features = ["postgres","runtime-tokio"] }
+moka = { version = "0.12", default-features = false, features = ["sync"] }
+daf-crypto.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -17,3 +22,15 @@ sha2.workspace = true
 hex.workspace = true
 tokio.workspace = true
 thesix.workspace = true
+
+[lints]
+workspace = true
+# docs.rs posture (2026-12-15 decision): the all-features rustdoc build with
+# `-D warnings` passes locally for the whole workspace, and the only optional
+# feature dependencies (loom, token-bucket toggle) are pure Rust — so the
+# docs.rs build renders with all features. daf-crypto note: `aws-lc-rs` is an
+# unconditional dependency here, so its `aws-lc-sys` C build runs on docs.rs
+# for this crate either way; aws-lc-sys's build script detects docs.rs and
+# uses its prebuilt-NASM/binding path, which is the supported docs.rs posture.
+[package.metadata.docs.rs]
+all-features = true

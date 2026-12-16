@@ -1,3 +1,4 @@
+//! The `daf_query!`/`daf_mutation!` macro expansion contracts.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 use async_trait::async_trait;
 use daf_core::generic::{
@@ -9,18 +10,25 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+/// The input the macro-generated domains round-trip.
 pub struct MacroInput {
+    /// The input value the generated domain round-trips.
     pub value: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+/// The output the macro-generated domains return.
 pub struct MacroOutput {
+    /// The generated domain's output value.
     pub value: i64,
+    /// The verified caller's identity id.
     pub caller: String,
 }
 
 daf_query! {
+    /// Exercise the generated query access struct.
     pub access MacroQueryAccess,
+    /// The query domain the expansion builds.
     pub domain MacroQueryDomain,
     resource = "macro_query",
     pool = (),
@@ -36,7 +44,9 @@ daf_query! {
 }
 
 daf_mutation! {
+    /// Exercise the plain (non-replaying) generated mutation access.
     pub access MacroMutationAccess,
+    /// The mutation domain the expansion builds.
     pub domain MacroMutationDomain,
     resource = "macro_mutation",
     pool = (),
@@ -53,7 +63,9 @@ daf_mutation! {
 }
 
 daf_mutation! {
+    /// Exercise the replay-idempotency guard on the generated access.
     pub access ReplayedAccess,
+    /// The replay-domain the expansion builds.
     pub domain ReplayedDomain,
     resource = "macro_replay",
     pool = (),

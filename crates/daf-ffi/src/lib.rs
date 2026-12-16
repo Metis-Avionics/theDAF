@@ -1,3 +1,8 @@
+//! The C ABI surface over the facade: an opaque `DataAccess` handle, the four
+//! operations, and a thread-local last-error thread with stable codes.
+//!
+//! Every crossing is `catch_unwind`-guarded: no panic may escape into C, and
+//! every failure sets a code `daf_last_error_message` can describe.
 #![allow(deprecated)]
 #![allow(clippy::not_unsafe_ptr_arg_deref, clippy::assertions_on_constants)]
 
@@ -9,12 +14,18 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use daf_algorithms::FibonacciDP;
 use daf_application::DataAccess;
-use daf_cache::MemoryCache;
+use daf_core::native_cache;
+
 use daf_core::{
     DataAccessError, DeleteInfo, JsonValue, PostInfo, PutInfo, QueryInfo, ResourceId, UserId,
     ValidationError,
 };
 use daf_repository::MemoryRepository;
+
+mod pqc;
+/// PQC surface: re-export `daf_crypto::crypto` — the single
+/// `thesix::crypto` routing. C ABI `daf_ml_kem_*`/`daf_ml_dsa_*`, below.
+pub use daf_crypto::crypto;
 
 thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
@@ -31,18 +42,14 @@ fn live_handles() -> &'static Mutex<HashMap<usize, u64>> {
     handles
 }
 
-fn set_last_error(msg: &str) {
+pub(crate) fn set_last_error(msg: &str) {
     debug_assert!(!msg.is_empty(), "error message must not be empty");
     LAST_ERROR.with(|slot| {
         *slot.borrow_mut() = Some(CString::new(msg).unwrap());
     });
 }
 
-fn clear_last_error() {
-    debug_assert!(
-        LAST_ERROR.with(|s| s.borrow().is_none()),
-        "LAST_ERROR already set before clear"
-    );
+pub(crate) fn clear_last_error() {
     LAST_ERROR.with(|slot| {
         *slot.borrow_mut() = None;
     });
@@ -50,13 +57,22 @@ fn clear_last_error() {
 
 #[repr(C)]
 #[derive(PartialEq)]
+/// The stable ABI error codes; values are contractual, never renumber.
 pub enum DafErrorCode {
+    /// The call succeeded.
     Ok = 0,
+    /// A null or otherwise unusable pointer argument.
     InvalidArgument = 1,
+    /// The addressed resource does not exist.
     NotFound = 2,
+    /// The authorizer refused the operation.
     AuthorizationFailed = 3,
+    /// A payload or parameter failed validation.
     ValidationFailed = 4,
+    /// An internal (unexpected) failure; see the last-error message.
     InternalError = 5,
+    /// PQC / `daf_crypto` (the `thesix::crypto` authority) error (ML-KEM/ML-DSA `PqcError`, AEAD, key, verify). No panic across FFI; `catch_panic`.
+    Crypto = 6,
 }
 
 fn map_data_access_error(err: DataAccessError) -> DafErrorCode {
@@ -109,12 +125,14 @@ fn validate_utf8_cstr(ptr: *const c_char, label: &str) -> Result<&'static str, D
     })
 }
 
+/// Builds the default facade handle (in-memory repository, native cache, the
+/// `fib` algorithm). Returns null on failure; details via the last error.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_data_access_new() -> *mut DataAccess {
     clear_last_error();
     match panic::catch_unwind(|| {
         let repo = Arc::new(MemoryRepository::<JsonValue>::new());
-        let cache = Arc::new(MemoryCache::new(1024));
+        let cache = native_cache();
         let mut algorithms = HashMap::new();
         algorithms.insert(
             "fib".to_string(),
@@ -133,6 +151,8 @@ pub extern "C" fn daf_data_access_new() -> *mut DataAccess {
     }
 }
 
+/// Frees a handle. Invalid (null / foreign) pointers are refused with
+/// `InvalidArgument`; the return value is a `DafErrorCode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_data_access_free(ptr: *mut DataAccess) -> c_int {
     if ptr.is_null() {
@@ -162,6 +182,8 @@ where
     }
 }
 
+/// Queries `resource_id` (optionally as `user_id`) and writes the JSON
+/// result into the out-parameter; returns a `DafErrorCode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_query(
     ptr: *mut DataAccess,
@@ -202,6 +224,8 @@ pub extern "C" fn daf_query(
     }
 }
 
+/// Creates an instance of `resource_type` (optionally as `user_id`) and
+/// writes the mutation result into the out-parameter; returns a `DafErrorCode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_post(
     ptr: *mut DataAccess,
@@ -239,6 +263,8 @@ pub extern "C" fn daf_post(
     }
 }
 
+/// Replaces `resource_id` (optionally as `user_id`) and writes the mutation
+/// result into the out-parameter; returns a `DafErrorCode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_put(
     ptr: *mut DataAccess,
@@ -276,6 +302,8 @@ pub extern "C" fn daf_put(
     }
 }
 
+/// Deletes `resource_id` (optionally as `user_id`) and writes the mutation
+/// result into the out-parameter; returns a `DafErrorCode`.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_delete(
     ptr: *mut DataAccess,
@@ -312,6 +340,8 @@ pub extern "C" fn daf_delete(
     }
 }
 
+/// The thread-local last error message (valid until the next FFI call); null
+/// when the last call left no message.
 #[unsafe(no_mangle)]
 pub extern "C" fn daf_last_error_message() -> *const c_char {
     LAST_ERROR.with(|slot| {

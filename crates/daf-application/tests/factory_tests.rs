@@ -1,13 +1,13 @@
+//! `DataAccessFactory` behaviour tests (legacy adapter surface).
 #![allow(deprecated)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use daf_application::DataAccessFactory;
-use daf_cache::MemoryCache;
 use daf_core::{
-    Algorithm, AlgorithmError, AlgorithmStats, Authorizer, Cache, JsonValue, PostInfo, Repository,
-    ResourceId, UserId,
+    Algorithm, AlgorithmError, AlgorithmStats, Authorizer, DafCache, JsonValue, PostInfo,
+    Repository, ResourceId, UserId, native_cache,
 };
 use daf_repository::MemoryRepository;
 
@@ -45,7 +45,7 @@ impl Algorithm for CountingAlgorithm {
 #[tokio::test]
 async fn test_factory_stores_dependencies() {
     let repo: Arc<dyn Repository<JsonValue>> = Arc::new(MemoryRepository::new());
-    let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new(1024));
+    let cache: Arc<DafCache> = native_cache();
     let mut algorithms: HashMap<String, Arc<dyn Algorithm>> = HashMap::new();
     algorithms.insert("counting".to_string(), Arc::new(CountingAlgorithm));
     let authorizer: Arc<dyn Authorizer> = Arc::new(NoopAuthorizer);
@@ -68,7 +68,7 @@ async fn test_factory_stores_dependencies() {
 #[tokio::test]
 async fn test_factory_create_returns_usable_data_access() {
     let repo: Arc<dyn Repository<JsonValue>> = Arc::new(MemoryRepository::new());
-    let cache: Arc<dyn Cache> = Arc::new(MemoryCache::new(1024));
+    let cache: Arc<DafCache> = native_cache();
 
     let factory = DataAccessFactory::new(repo, cache, None, None);
     let daf = factory.create();

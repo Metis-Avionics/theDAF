@@ -1,4 +1,6 @@
+//! Echo/query and write/mutation domain behaviour over the generic contract.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+#![allow(deprecated)]
 
 use async_trait::async_trait;
 use daf_core::generic::{
@@ -12,17 +14,23 @@ use serde_json::{Value, json};
 use std::sync::Mutex;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Query input fixture: the echoed value.
 pub struct EchoInput {
+    /// The value the domain echoes back.
     pub value: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Query output fixture.
 pub struct EchoOutput {
+    /// The echoed value.
     pub value: i64,
+    /// The verified caller's identity id.
     pub caller: String,
 }
 
 #[derive(Debug, Clone, Default)]
+/// The no-op query domain fixture.
 pub struct EchoQueryDomain;
 
 #[async_trait]
@@ -59,22 +67,29 @@ impl QueryDomain<()> for EchoQueryDomain {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Mutation input fixture.
 pub struct WriteInput {
+    /// The value to write.
     pub value: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Mutation output fixture.
 pub struct WriteOutput {
+    /// The written value.
     pub value: i64,
+    /// Total writes recorded by the fixture.
     pub writes: u64,
 }
 
 #[derive(Debug, Default)]
+/// Fixtures' shared write counter.
 pub struct State {
     writes: Mutex<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
+/// The write-side mutation domain fixture.
 pub struct EchoMutationDomain {
     state: std::sync::Arc<State>,
 }
@@ -329,4 +344,73 @@ async fn tenant_refusal_precedes_the_pool_denial() {
         panic!("tenant refusal must precede the pool denial");
     };
     assert_eq!(message.0, "echo requires a tenant subject");
+}
+
+#[test]
+fn signed_subject_verifies_ml_dsa_before_tenant_use() {
+    use daf_core::generic::SignedSubject;
+
+    let keyring = thesix::crypto::Keyring::generate("subject-test").unwrap();
+    let subject = Subject::new("caller", "tenant-a");
+    let signed = SignedSubject::sign(&keyring, subject).unwrap();
+    assert_eq!(signed.verify(&keyring).unwrap().tenant_id, "tenant-a");
+
+    let mut tampered_tenant = signed.clone();
+    tampered_tenant.subject.tenant_id = "tenant-b".to_string();
+    assert!(tampered_tenant.verify(&keyring).is_err());
+
+    let mut tampered_payload = signed.clone();
+    tampered_payload.signed.payload[0] ^= 0xff;
+    assert!(tampered_payload.verify(&keyring).is_err());
+}
+
+#[tokio::test]
+async fn signed_policy_authorizer_fails_closed_on_tenant_tamper() {
+    use daf_core::Authorizer;
+    use daf_core::generic::{SignedPolicyAuthorizer, SignedSubject};
+    use daf_core::{ResourceId, daf_policy};
+
+    daf_policy! {
+        policy struct TenantPolicy;
+        query { "echo" => Tenant }
+    }
+
+    let keyring = std::sync::Arc::new(thesix::crypto::Keyring::generate("policy-test").unwrap());
+    let authorizer = SignedPolicyAuthorizer::<TenantPolicy>::new(keyring.clone());
+    let signed = SignedSubject::sign(&keyring, Subject::new("caller", "tenant-a")).unwrap();
+
+    Authorizer::authorize(
+        &authorizer,
+        "query",
+        Some(&ResourceId::new("echo")),
+        None,
+        Some(std::sync::Arc::new(signed.clone())),
+    )
+    .await
+    .unwrap();
+
+    let mut tampered = signed;
+    tampered.subject.tenant_id = "tenant-b".to_string();
+    let err = Authorizer::authorize(
+        &authorizer,
+        "query",
+        Some(&ResourceId::new("echo")),
+        None,
+        Some(std::sync::Arc::new(tampered)),
+    )
+    .await;
+    assert!(err.is_err(), "tenant tamper must fail closed");
+
+    let static_authorizer = StaticPolicyAuthorizer::<TenantPolicy>::with_keyring(keyring.clone());
+    let signed = SignedSubject::sign(&keyring, Subject::new("caller", "tenant-a")).unwrap();
+    static_authorizer
+        .authorize_query_signed(&signed, "echo")
+        .unwrap();
+    let mut tampered = signed;
+    tampered.subject.tenant_id = "tenant-b".to_string();
+    assert!(
+        static_authorizer
+            .authorize_query_signed(&tampered, "echo")
+            .is_err()
+    );
 }

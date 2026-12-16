@@ -10,6 +10,8 @@
 //! Only the domain struct and its typed contract impl are authored here.
 
 #[macro_export]
+/// Generates the typed query access struct + its SQL-driven domain impl for a
+/// domain the `daf_query` invocation names.
 macro_rules! daf_query {
     (
         $(#[$access_meta:meta])* $access_vis:vis access $access:ident,
@@ -111,6 +113,7 @@ macro_rules! daf_query {
 }
 
 #[macro_export]
+/// Generates the typed mutation access struct + its SQL-driven domain impl.
 macro_rules! daf_mutation {
     (
         $(#[$access_meta:meta])* $access_vis:vis access $access:ident,
@@ -343,6 +346,8 @@ macro_rules! daf_mutation {
 }
 
 #[macro_export]
+/// Generates the fail-closed policy struct: per-resource query/mutation modes
+/// with resource-matching and deny-by-default behavior.
 macro_rules! daf_policy {
     (
         $(#[$meta:meta])* $policy_vis:vis policy struct $policy:ident;
@@ -388,6 +393,8 @@ macro_rules! daf_policy {
 }
 
 #[macro_export]
+/// Generates an async function that runs `$pool_name`'s SQL and returns typed
+/// rows (the generic SQL-authoritative shape helper).
 macro_rules! daf_rows {
     (
         $(#[$meta:meta])*
@@ -405,6 +412,8 @@ macro_rules! daf_rows {
 }
 
 #[macro_export]
+/// Builds one typed row from `$resource` + `$access`, the single-row form of
+/// `daf_rows`.
 macro_rules! daf_row {
     ($resource:expr, access = $access:expr $(,)?) => {
         $crate::generic::typed_access_row($resource, $access)

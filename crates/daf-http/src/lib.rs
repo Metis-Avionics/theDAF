@@ -1,5 +1,10 @@
-#![allow(deprecated)]
+#![allow(deprecated)] // pre-existing: UserId remains the 0.2 compat adapter
 #![allow(clippy::assertions_on_constants)]
+//! daf-http — transport adapters for the Data Access Factory: the axum
+//! router over [`daf_application::DataAccess`] plus the TLS 1.3-only
+//! termination profiles (`tls`: edge + internal mTLS, hybrid post-quantum).
+
+pub mod tls;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -30,6 +35,7 @@ struct AppState {
 }
 
 #[derive(Debug)]
+/// The axum error projection: maps `DataAccessError` classes onto HTTP codes.
 pub struct AppError(DataAccessError);
 
 impl IntoResponse for AppError {
@@ -60,11 +66,14 @@ where
     }
 }
 
+/// The facade's HTTP router (query + CRUD), held for mounting.
 pub struct DataAccessRouter {
     router: Router,
 }
 
 impl DataAccessRouter {
+    /// Builds the facade's HTTP router, resolving the caller's identity with
+    /// `get_current_user` per request.
     pub fn new<F, Fut>(data_access: Arc<DataAccess>, get_current_user: F) -> Self
     where
         F: Fn() -> Fut + Send + Sync + 'static,
@@ -87,6 +96,7 @@ impl DataAccessRouter {
         Self { router }
     }
 
+    /// The built `axum::Router`, ready to mount.
     pub fn into_router(self) -> Router {
         self.router
     }

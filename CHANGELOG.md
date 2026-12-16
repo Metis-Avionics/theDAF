@@ -8,6 +8,143 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **The publish timer's tail band: `daf-crypto` + `daf-core` re-banded 0.3.5.**  The 0.3.4 index rows of both crates pin `thesix =0.6.1` as *normal* rows —
+  published 16:00–16:21 on 2026-12-15, before the workspace's thesix row healed
+  to `=0.6.2` (97a9a79). Every tail crate publishing afterwards alongside that
+  `=0.6.2` row carries an unresolvable dual pin: `daf-messaging` 0.3.4's
+  manifest (dev `thesix =0.6.2`, normal `daf-crypto ^0.3.4` → index 0.3.4 →
+  `thesix =0.6.1`) is the first casualty, journal-proven by the live
+  metis-publish unit failing its tick on exactly that conflict
+  (2026-12-16T00:00Z). daf-crypto 0.3.5 + daf-core 0.3.5 re-publish with
+  `thesix =0.6.2` index rows; the queue (crypto → core → six → runtime →
+  repository → algorithms → resilience → **messaging** → application → http →
+  ffi → agents) self-heals in order. This is the same dual-pin disease the
+  platform-pins wave killed in mitred — at the *index* level now: the
+  registry's thesix lines agree with the workspace's (0.6.2), and the
+  sibling-path workaround has no registry half left to contradict.
+- **Thesix row goes full registry (`E1` manifest-level, the platform-native
+  directive).** The band's workspace row dropped its last sibling path
+  (`../theSix`) for `thesix = { version = "=0.6.2", default-features = false,
+  features = ["pqc"] }` — the registry is the one source CI (no sibling in
+  the runner workdir) and the index (the published manifests' =0.6.2 rows)
+  agree on; CI workspace-load failed on exactly that path (rust-test/
+  supply-chain runs 49686851477, "failed to read /theSix/Cargo.toml"). The
+  2 E501 line-length wraps in the architecture-contract test ride the same
+  commit (the ruff leg of CI caught them; the cargo-only local battery
+  cannot).
+
+### Added
+- **Docs wave: real cargo docs for the crates.io batch.** `missing_docs = "warn"`
+  as a workspace lint with the sweep driven to **zero** across all 12 crates (lib
+  + all targets + all features): every module opens with an inner doc comment and
+  every pub item carries an honest `///` — the sealed job envelope's typed
+  rejections, the worker pool's outcome/error enums field by field, the
+  resilience primitives' policy errors, the FFI ABI surface, the generic macros.
+  The rustdoc gate is contractual and strict: `RUSTDOCFLAGS="-D warnings" cargo
+  doc --workspace --no-deps --all-features` passes (five broken intra-doc links
+  it exposed are fixed; each pointed at a private item or a crate alias, and
+  every fix states which). CI gains a `rustdoc` job running exactly that
+  command; docs.rs posture committed pre-batch: `[package.metadata.docs.rs]
+  all-features = true` on every crate. daf-crypto decision recorded: its
+  `aws-lc-rs` dependency is unconditional, so `aws-lc-sys` must build on docs.rs
+  for this crate either way. CORRECTION (verification pass, same day): aws-lc-sys
+  0.48.0's prebuilt-NASM path is Windows-only (`use_prebuilt_nasm` gates on
+  target_os == windows); on Linux the default build path is the CC builder with
+  pregenerated bindings (the local build ran "Building with: CC", no NASM, no
+  Go, bindgen not needed at build time) — which is precisely docs.rs's Linux
+  builder posture, verified green locally. Feasibility evidence recorded at
+  the daf-crypto manifest. The
+  publish script records that docs quality does not block the batch timer and
+  that a crate whose docs land after publication may be thin-patched (documented
+  at its next version bump) since same-version republishing does not re-render.
+- **Resilience primitives (`daf-resilience` 0.1.0) — ONE authority per concept.** The user directive held as a contract clause: **leaky-bucket tokens, exponential backoff + retries, and circuit breakers are theDAF primitives**, now one crate (`crates/daf-resilience`, tokio-free sync core, `#![forbid(unsafe_code)]`, policy-sized configs with NO `Default`, injected `clock::Clock` — `MonotonicClock` in production, `FrozenClock` for the deterministic synthetic timelines). `theDAF.toml [resilience]` binds it (26 slots, 19 strict gate rows); the consumer map is `docs/daf-resilience-consumer-map.md`.
+  * **`bucket::LeakyBucket`** — burst = capacity, steady-state leak in integer-exact arithmetic (no float, no drift: the sub-token fraction rides an anchor), ops `try_acquire` (unit) / `acquire_at(weight)` (batch) / `available()`; proptest-pinned invariants: allowance never negative, never over capacity, monotone leak under a monotone clock, exact fractions under arbitrary intervals; `weight > capacity` is the loud-typed `BucketError::BucketOverflow`; zero policy forms are typed refusals (`BucketConfigError::Capacity`/`LeakRate`; unsigned fields make negatives unrepresentable).
+  * **`retry::RetryPolicy` + `RetryClass`** — bounded, overflow-checked, saturating exponential backoff (`backoff_millis(attempt)`, the attempt is the 1-based consumed count; `EXPONENTIAL_FACTOR` = classic doubling); `decide()` → `Retry{delay} | Exhausted | DeadlineExceeded` — the consumer-supplied deadline (the NIS2/CER horizon lane) is a hard stop checked BEFORE the budget; failures classify `Transient | Terminal | DeadlineExceeded` so retries AND breakers key on ONE taxonomy; deterministic jitter via seeded SplitMix64 (the suite's only-randomness convention — golden vectors pinned, non-cryptographic by design, at most +50%, never shortens).
+  * **`breaker::CircuitBreaker`** — Closed → Open → HalfOpen with the worker's exact ladder semantics: any transient failure opens the rung's probe window (a cool-down; the loud `Opened` fires at the threshold, or when a half-open probe falls forward), Open refuses until the window, HALF-OPEN grants EXACTLY ONE probe, probe success recovers LOUDLY (`Recovered`), probe failure falls back open with the window RESTARTED; every transition is a timestamped `BreakerEvent` on the injected clock; only RetryClass-transient failures feed it (payload faults never do, as a CONSEQUENCE of the class).
+  * **`token_bucket::TokenBucket` (feature `token-bucket`)** — the fork-parity limiter: the probed directus rate limiter (rate-limiter-flexible 7.2.0 `RateLimiterMemory` + `MemoryStorage`) is a FIXED-WINDOW counter (`points`/`duration`; lazy window anchor at the first hit; FULL reset at expiry; rejected consumes still recorded), NOT a leaky bucket — the mapping (points → points, duration(s) → window_ms, `consume` → `try_acquire_weighted_at`, `remainingPoints` → `remaining`, `msBeforeNext` → `retry_after_ms`/`window_reset_ms` — one-to-one onto `Retry-After` / `HitRateLimitError` / `REQUESTS_EXCEEDED`) is pinned in `[resilience].directus_limiter_mapping` with the probe evidence; ONE owned deviation (a weight over `points` is the typed overflow, the fork record-and-rejects). The default surface stays the steady-leak `LeakyBucket`.
+  * **Testing discipline:** proptest at every boundary (bucket storm invariants + exact fractions, backoff bounds/overflow under arbitrary policies, worker byte-identity, deadline hard stops, SplitMix64/jitter determinism), negative configs typed loud everywhere, the loom model of the breaker transition machine (feature `loom`: two racers for the one probe, racers inside the window, the full ladder — `cargo test -p daf-resilience --features loom loom_model`; loom's compile-time five-thread budget documented), the `DAF_RESILIENCE_SOAK=1` flag-gated bounded seed-reproducible storm (default off). Zero-debt POT modulo the known rule-1 false positive (the `#![forbid(unsafe_code)]` attribute line itself).
+- **Worker substrate (`daf-messaging::worker`, 0.3.3).** The platform ruling held as a contract clause: **daf-messaging is the job substrate wherever the Directus Node app ran background workers** — `api/src/schedules` cron jobs → `schedule.<name>` lanes (metrics, oauth-cleanup, project, retention, telemetry, tus — the pinned map), `flows.ts` async operations → `flow.<operation>`, the mailer queue → `mail.send`, export/bulk → `export.<shard>` (fan-out = dispatch, fan-in = the per-shard acks + the generation hook). No new bespoke queues; later `directus-rs` waves consume this map exactly like every other daf-* seam. `theDAF.toml [workers]` binds it.
+  * **Sealed at rest:** the queue stores `JobEnvelope` — a daf-crypto `SealedEntry` body (ML-KEM→AEAD) with the routing meta chained INTO the seal (`JobMeta::chain_bytes`, attempts-free; the attempt counter evolves through retries without breaking the tamper binding). Open only at claim, with the node keyring, typed rejections on any tamper (`UnknownIdentity` | `SealTampered` | `MetaChainMismatch` | `SealedMalformed`). Canonical envelope codec (fixed layout + FNV-1a-64 integrity trailer) for at-rest copies and drain residue.
+  * **The Inbox/Outbox spec, verbatim:** at-least-once delivery, idempotent consume keyed `(producer, job_id)` — the `DedupeKey` derived from the meta (one authority), duplicate dispatches suppressed loudly, duplicate acks safe no-ops. `JobTopic` is a typed taxonomy with a fail-closed grammar and one reserved lane (`worker.dead-letter` — producers reach it typed, never dispatch it).
+  * **Delivery ladder:** dispatch (validated, fabric-identity-bound, backpressured) → claim (bounded concurrency permits, breaker-gated, attempt-bumped, deadline-checked) → consume (`handle(&SealedJob, &WorkerCx)`, the ONLY route to the body) → ack → `GenerationHook` (the cross-layer glue: a completed job can bump theSix generations; a panicking hook cannot lose the ack). Typed failure → bounded exponential backoff retry → `worker.dead-letter` with the sealed payload preserved verbatim + loud `WorkerEvent`s. Per-worker circuit breaker (closed → open → half-open one probe → recovered, loudly; payload faults never feed the ladder). Graceful drain on shutdown: in-flight resolves, in-memory pending residue returns SEALED for durable re-dispatch (a fresh pool on the same node keys replays it).
+  * **Async, object-safe `Worker`** (async-trait boxed futures) + a build-time registry gate (duplicate names/topics, reserved lanes, malformed names are `RegistryError`s — misconfiguration never parks silently). Policy-sized `WorkerPoolConfig` — no `Default`: concurrency, queue depth, backoff, breaker thresholds and retention budgets are operator decisions that `validate()` fails closed. The tokio `PoolRunner` is thin glue: bounded per-claim spawns, `job_timeout_millis` per attempt typed as `TimedOut`, graceful drain report.
+  * **Testing discipline:** proptest at the envelope codec boundary (arbitrary payloads → seal → canonical bytes → open; ANY single-byte flip decodes as a typed rejection); the negative matrix (unknown identity, meta-chain tamper, AEAD tamper, duplicate delivery, dead-letter paths, fabric-identity parity); the loom model of the pool state machine (feature `loom`: `cargo test -p daf-messaging --features loom loom_model` — bounded concurrency permits, dedupe keys queued-or-in-flight, one resolution per claim, no invented breaker rungs, under every interleaving); `DAF_WORKERS_SOAK=1`-gated bounded worker storm (default off); the compile-visible tripwire — a `compile_fail` doctest on `WorkerPool::dispatch` proves unsealed dispatch does not type-check; the MCP-lane doctrine mirrored internally — a `Fabric(fabric profile)` pool binds every envelope's identity and never descends to a plaintext lane (the local lane is always the named decision, as loud as `PlaintextConnector`).
+  * `Cargo.toml`: daf-messaging adds `async-trait` + pinned tokio (runner layer only, no default features) + `loom` (optional, feature-gated); `#![forbid(unsafe_code)]` crate-wide. The theSix side-by-side pin moved `=0.6.0`→`=0.6.1` (the sibling's generation/continuity release; the wrapper surface re-verified).
+- **Version planning (workers wave).** The wave is purely additive → shipped at **0.3.3** (uniform workspace bump: every crate is `version.workspace = true` and the `[spec].version == [workspace.package].version` machine-check enforces the table). Breaking `0.4.0-pre` was considered and declined — nothing in the existing surface changed (the pre-existing messaging/TLS seam tests pass byte-identically).
+- **Test matrix results (workers wave).** Rust: 137 → **+44 daf-messaging worker tests** green (topics 6, envelope 10 incl. 2 proptest properties, pool 14, transport 3, runner 3, loom model 1 under `--features loom`; pre-existing messaging tests byte-identical); doctests incl. the `compile_fail` tripwire green. Pytest: 225 → 227 (`TestWorkersClauses` joins the contract machine check). Soak evidence (`DAF_WORKERS_SOAK=1 cargo test -p daf-messaging --release`): 96-job storm, 4 permits, mixed ladder — every job accounted (completed + dead-lettered + pending-returned = 96), the drain leaves nothing in flight.
+- **Pre-existing baseline (not this wave).** `scripts/power_of_ten_rust.py` already reports violations at HEAD before this wave (rule-5 density across older crates plus the checker's rule-1 text matcher flagging the `#![forbid(unsafe_code)]` attribute line itself — the same false-positive class present at HEAD, e.g. `daf-crypto/src/lib.rs:33`, `daf-six/src/lib.rs:21`: the matcher flags the word `unsafe`, not unsafe blocks). This wave ships the substrate at zero POT debt modulo that attribute-line false positive; flagged for the POT-owner wave.
+- **`theSix` 0.6.0 upgraded side-by-side.** `thesix` `0.5.0`→`0.6.0`, dependency `=0.5.0`→side-by-side sibling `../theSix` (`path`, `pqc`; release pin `=0.6.0`); `theDAF.toml cache.generation.counter_pin` `=0.5.0`→`=0.6.0`.
+- **TLS 1.3-only termination (`daf-http::tls`).** The edge and internal-fabric profiles on the pinned **stable** post-quantum stack: `rustls =0.23.49` (defaults off, re-selected `aws_lc_rs`+`std`+`logging`+`prefer-post-quantum` — no `tls12` feature in the library build), `aws-lc-rs =1.20.0`, `rustls-pki-types =1.16.0`, `rcgen =0.14.12`, `tokio-rustls =0.26.6` (dev-tests), `base64 =0.23.1` (exact pins per the crypto/framework rule; all stable — `rustls 0.24` remains `0.24.0-dev.3`, deliberately not taken: the hybrid `X25519MLKEM768` key exchange and `SignatureScheme::ML_DSA_65` (0x0905) ship on 0.23.49 with the aws-lc-rs backend).
+  * `EdgeTlsProfile` — TLS 1.3-only server config (a TLS 1.2 ClientHello is rejected loudly — pinned `tls12_client_hello_is_rejected_loudly`), hybrid `X25519MLKEM768` pinned FIRST (missing hybrid is a typed `PqUnavailable`, never a silent classical downgrade), classical **ECDSA** public certificate slot (`EdgeSlotClassicalOnly` typed refusal for anything else — browsers cannot validate ML-DSA certs), `ALPN_PLACEHOLDER = "daf-http/1"`, HSTS-safe defaults (`max-age=63072000; includeSubDomains`, **no preload** — that list is an irreversible operator action). `with_hsts(router)` applies the header to an axum Router.
+  * `InternalMtlsProfile` — internal fabric mTLS over **ML-DSA-65** identities issued by `daf_crypto::InternalCa`; **client certificates required** (foreign-CA, cert-less and wrong-suite clients fail loudly, pinned); trust anchors pinned to the internal CA root; client view for fabric connectors.
+  * Real-socket proofs: edge termination serves the axum router with HSTS on the wire (`edge_termination_serves_the_axum_router_with_hsts_on_the_wire`, tokio+tokio-rustls+hyper dev plumbing); the fabric connector proves an mTLS channel reports `TransportKind::Mtls` with the negotiated `daf-http/1` ALPN.
+  * Soak: `DAF_TLS_SOAK=1`-gated bounded handshake storm (default off); loom compile-gate decision documented (no scheduling-sensitive connector state machine exists).
+- **Certificate/identity authority (`daf-crypto::identity`).** The self-managed `InternalCa`: self-signed ML-DSA-65 root (rcgen's `PKCS_ML_DSA_65` via the aws-lc backend — verified rcgen natively supports ML-DSA certificates), issuing server (`serverAuth`) / client (`clientAuth`) leaf identities with unix-second validity windows; loud refusals (empty name, zero validity, leaf outliving the root); `reissue` rotation hook (fresh key/serial, same record, prior generation stays valid to its own expiry — overlap rotation). `MlDsa65KeyPair` (PKCS8-owned, `Clone` is a codec copy, no secret in `Debug`), `MlDsa65Certificate` (DER newtype with shape + suite pin at the boundary), `IdentityMaterial` (leaf+chain+key), PEM bundle codec (`to_pem_bundle`/`from_pem_bundle`), `verify_issued_by` chain verification (suite pins both sides, issuer=subject, validity windows, ML-DSA-65 signature over the **full TBS element** — the message contract the TLS suite pins). Negative suite: tampered TBS/signature, foreign CA, same-DN impostor, wrong suite, expired/not-yet-valid, malformed DER, bad PKCS8 — all typed (`IdentityError`), no panics. Proptest battery over arbitrary valid identities (bundle round-trip byte-stability; rotation keeps the record with fresh material). Sync + `#![forbid(unsafe_code)]` held; dependency-minimal (every new declaration is used — machete enforces).
+- **Fabric TLS connector seam (`daf-messaging::transport`).** `FabricProfile` combines the transport side (`TransportIdentity`: ML-DSA-65 leaf+chain) with the sealed-envelope side (`EnvelopeIdentity`: exactly the `key_id`+`version` fields at the tail of the canonical bytes); `FabricConnector` trait + the explicitly-named `PlaintextConnector` (reports `TransportKind::Plaintext` — nothing impersonates mTLS); `SecureMessaging::fabric_profile` pairs the keyring with a transport identity. **Send/receive and the `kem_ct ‖ aead_ct ‖ key_id ‖ version` canonical bytes are unchanged — the existing round-trip/tamper tests pass byte-identically.** daf-http's `MtlsConnector` implements the seam (profile-parity check: a foreign transport identity must never ride our channel — `ProfileMismatch`).
+- **`theDAF.toml` `[tls]` — the machine-checked TLS contract.** Pin table (`[tls].rustls_pin`…) cross-checked against the workspace manifest by the new pytest gate; semantics slots (`tls13_only`, `hybrid_first`, `client_cert_required`, `aws_lc_rs_fips=false` + owned `fips_deferral` ledger slot, loom compile-gate decision, soak flag). Fourteen new `[[gates.binding]]` rows naming the real proof tests (TLS 1.2-rejected, hybrid-negotiation, internal-mTLS-handshake, tamper-rejection-over-fabric, ML-DSA-chain-verify, …) in the strict `file: name + name` form.
+- **`tests/unit/test_architecture_contract.py` — the contract machine check.** Asserts `[spec].version == [workspace.package].version`; every gate `proof` names a real file; strict-form proofs name real `fn`s; the `[tls]` pin table matches `Cargo.toml` exactly; the TLS semantic slots are pinned loud. (The contract file claimed machine-checking since W0 — now it is.)
+
+### Notes
+- **Version planning (resilience wave, 0.3.4).** Uniform workspace bump **0.3.3 → 0.3.4** (the established convention: every sibling crate is `version.workspace = true` and the `[spec].version == [workspace.package].version` machine-check enforces the table — [crypto]/[daf_six]/[tls]/[workers] contract rows ride it); **daf-resilience ships at 0.1.0** (the leaf-crate precedent daf-agents set: a new crate's own versioning line). The wave is additive + delegation: daf-messaging's worker surface (`WorkerPool`, `Worker`, `WorkerEvent`, envelope/topic/failure shapes) is unchanged, the ladder's constructor now takes the pool's validated breaker bounds (`BreakerLadder::new(threshold, probe_millis)` — no external caller existed, grep-proven), and `BreakerLadder::default()` was retired with the policy-sized doctrine (no ambient breaker policy). crates.io batching remains owner-deferred; the publish-order annotation moved `daf-resilience` to the FRONT of `scripts/publish_crates_io.sh` (leaf-of-leaves; publishes before/alongside daf-crypto, every daf-* consumer follows).
+- **The bucket-semantics decision vs the fork's rate limiter (the probe).** `TokenBucket` is ONLY feature-gated onto the surface because the probe demanded it: `rate-limiter-flexible@7.2.0`'s `RateLimiterMemory`/`MemoryStorage` is a fixed-window counter (points/duration; full reset at window expiry; `msBeforeNext` on rejection; still-recorded overshoot), so the directus-rs core rate-limiter port needs fixed-window semantics, NOT the steady leak — the mapping + evidence live in `[resilience].directus_limiter_mapping` and `docs/daf-resilience-consumer-map.md`. A leaky bucket CANNOT reproduce the fork's mid-window burst behavior; pretending otherwise would ship two drift-prone authorities.
+- **A debug-belt correction the loom model surfaced (behavior unchanged).** The inherited breaker assert ("opening is only by threshold on the closed state": `count == threshold`) is provably wrong past a threshold-1 opening with repeat transient failures (reachable by two racing job failures) — the machine's debug belt now pins the true invariant (the loud open fires on the THRESHOLD CROSSING or a probe falling forward; `count >= threshold`); release behavior byte-identical (asserts are not behavior), no observable change anywhere.
+- **Test matrix results (resilience wave).** Rust: workspace green, pre-existing suites byte-identical (the messaging worker battery = the parity spec: pool 14 incl. the breaker proofs, envelope 10 incl. 2 proptest, topics 6, runner 3 incl. the soak skip, transport 3, secure 8; loom models pass for BOTH crates under `--features loom`; daf-resilience +31 (default: lib 9, bucket 6, retry 9 incl. 6 proptest properties, breaker 6, soak 1 — +37 with `--features token-bucket,loom`: the loom model, the token-bucket unit pair, and the fork-parity 3), the byte-identity property against the ARCHIVED worker computation pins the delegation). Feature-gated gates: `cargo test -p daf-resilience --features loom`, `--features token-bucket`, `cargo test -p daf-messaging --features loom`. Pytest: 227 → **231** (the `[resilience]` machine check adds `TestResilienceClauses` ×2 + the re-pointed-powers check + the workspace-declaration check; 227 baseline unchanged). Soak evidence (`DAF_RESILIENCE_SOAK=1 cargo test -p daf-resilience --test soak --release`): 50k bounded ops, seed `0xDAF_5EED_0000`, four bucket policies + two breaker policies — every invariant held for the whole storm, both lanes exercised. POT: daf-resilience zero-debt modulo the rule-1 attribute-line false positive; daf-messaging unchanged (pre-existing `dispatch` rule-5 note and the rule-1 false positive remain the pre-existing baseline).
+- **Stable-line decision (no dev pins).** Verified against crates.io on 2026-12-15: newest stable `rustls` = `0.23.49` (0.24 in flight at `0.24.0-dev.3`), `rustls-post-quantum` stable = `0.2.4` (not needed — its X25519MLKEM768 provider content ships in rustls 0.23.30+ via `prefer-post-quantum` + aws-lc-rs; the crate would only add a duplicate provider), `aws-lc-rs` = `1.20.0`, `rustls-pki-types` = `1.16.0`, `rcgen` = `0.14.12`, `ml-dsa` stays `=0.1.2` (theSix's pin — untouched). **Deviation ledger: none taken** — `dev_pin_taken = false` in `[tls]`.
+- **FIPS posture (owned, deferred).** `aws-lc-rs`'s `fips` feature exists on the pinned version but a FIPS module build (`aws-lc-fips-sys`) pulls a BoringSSL FIPS module build requiring Go+cmake — a heavy, separately-verified build on shared machines. The current profile is non-FIPS with the same PQ hybrid; the flip is a feature change, not a code change, and lives in `[tls].fips_deferral` until a FIPS wave takes it.
+- **Test matrix results (this wave).** Rust: 104 → **137** green (daf-crypto +3 lib PEM codec +13 identity incl. 2 proptest properties; daf-http +12 TLS; daf-messaging +5 seam — pre-existing messaging tests byte-identical). Pytest: 219 → **225** (the contract machine check adds 6). Handshake matrix evidence: TLS 1.2-only client → server-side `peer is incompatible: Tls12NotOfferedOrEnabled`; mTLS client/server on ML-DSA-65 → complete, ALPN `daf-http/1`, negotiated kx `X25519MLKEM768`, TLS13 cipher `TLS13_AES_256_GCM_SHA384`.
+
+- **ML-KEM (FIPS-203) / ML-DSA (FIPS-204) post-quantum support, native in `thesix::crypto`.** RustCrypto `ml-kem` + `ml-dsa`, `pqc` default-on; `MlKem512/768/1024`, `MlDsa44/65/87`; default `MlKem1024` + `MlDsa87`; pure ML-DSA (no HashML-DSA); `SharedSecret(32B)->KDF(HKDF-SHA256)->AEAD(AES-256-GCM)`; `Keyring`; `key_id` + `version`; `SignedEntry`; `SealedEntry`; `PqcError`; `zeroize`; no secret `Debug`; no panic; `forbid(unsafe)`. `thesix::crypto::Cryptographic`; `ContentDigest::signed`; `theSix.toml` `cia.integrity`/`cia.confidentiality` + `[pqc]`.
+- **`thesix` invalidation additions.** `CacheManager::bump_generation`; `CacheManager::invalidate_resource`; `thesix::ByteValue` for `SignedEntry`/`SealedEntry` (serde round-trip).
+- **`daf_core::DafCacheValue`.** `Generation` | `Signed(thesix::crypto::SignedEntry)` | `Sealed(thesix::crypto::SealedEntry)`; `Clone+Hash`; no `Arc<dyn Any>` for native `thesix::CacheManager`. `DafCache` alias `thesix::CacheManager<String,DafCacheValue,thesix::StrictPolicy>`. `daf_core::Generation` now `Hash`.
+- **`daf_core::native_cache`.** Native `thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>` ladder (L0..L5 + memory pool); `cache_context` (authenticated service identity, stable tenant framing); `DafCacheExt` (`daf_get`/`daf_set`/`daf_remove`/`daf_invalidate`/`daf_bump_generation`/`daf_generation`). `DafCacheValue::Plain(Vec<u8>)` is the unsigned non-sensitive projection used only when no keyring is configured.
+- **`daf-application` native cache.** `DataAccess`/`DataAccessFactory` now hold `Arc<DafCache>` (no `Arc<dyn Cache>`). `_daf_gen` is `DafCacheValue::Generation` or ML-DSA `Signed` when a keyring is configured; `_build_cache_value` signs projections; `_decode_cache_value` verifies before deserialization/serving and rejects unsigned `Plain` values as a miss when a keyring is set (fail-closed against cache injection); `_invalidate_caches` uses `bump_generation` + `invalidate` (no `delete_prefix`/`shake`/`clear`).
+- **`daf-ffi` PQC C ABI.** `daf_keyring_generate`/`daf_keyring_free`/`daf_keyring_key_id`; `daf_ml_dsa_sign`/`daf_ml_dsa_verify`/`daf_ml_dsa_verifying_key`; `daf_ml_kem_seal_self`/`daf_ml_kem_open_self`/`daf_ml_kem_encapsulation_key`; `daf_bytes_free`; no panic across FFI.
+- **`theSix.toml` machine check.** `contract_version_and_pqc_match_the_crate` asserts the contract version matches `CARGO_PKG_VERSION` and pins the PQC invariants (`required`, `default_on`, `MlKem1024`, `MlDsa87`, pure ML-DSA, KDF-before-AEAD, `forbid(unsafe)`).
+- **`deny.toml`.** Documented four-field disposition for `RUSTSEC-2026-0543` (`chrono` unmaintained, timestamps only, migrate in 0.4); `cargo deny check advisories` green.
+- **`daf-messaging`.** stub `Messaging` -> `SecureMessaging`; ML-KEM key establishment + ML-DSA sign/verify; sealed payloads; `MessagingError`. `thesix::crypto`. (W-P5.) Round-trip + tamper-rejection integration tests.
+- **FIPS parameter conformance.** `thesix` asserts the normative FIPS-203 ML-KEM (ek/ct) and FIPS-204 ML-DSA (vk/sig) byte lengths for every suite, so a silent suite/default drift fails even without the unpublished ACVP KAT files.
+- **`daf-ffi`.** `DafErrorCode::Crypto`; `pub use thesix::crypto`; PQC re-export; `catch_panic`; no panic across FFI. `daf-parity` re-pointed.
+- `theDAF.toml` `[thesix]`, `[pqc]`, `[daf_cache]`.
+
+### Removed
+- **`daf-cache` crate retired.** `crates/daf-cache` removed; workspace member removed; `daf-application`/`daf-ffi` `daf-cache` dep removed; `daf-cache` `MokaCache`/`PostgresCache`/`RedisCache`/`SledCache`/`HierarchicalCache`/trie/DFS/BFS/A* removed. `daf_core::Cache`/`CacheEntry`/`Tier`/`MemoryCache` retired; there is no `delete_prefix`/`shake`/`clear` surface — invalidation is generation-based.
+
+### Notes
+- **Completed in this revision.** `daf_core::Cache`/`CacheEntry`/`Tier`/`MemoryCache` retired; `daf-application` re-pointed to `Arc<DafCache>`; PQC `Signed`/`Sealed` cache wiring; ML-DSA-signed `_daf_gen`; generation-based invalidation; signed `Subject` + `StaticPolicyAuthorizer`/`SignedPolicyAuthorizer`; `daf-ffi` `daf_ml_kem_*`/`daf_ml_dsa_*` C-ABI; `theSix.toml` machine check; `cargo deny check advisories`.
+- **Still external/blocked.** Publishing `thesix=0.6.0` to crates.io (credentials/registry) — the workspace resolves the sibling at `path = "../theSix"`, so a fresh CI checkout must provide that sibling until the published `=0.6.0` lands; NIST FIPS-203/204 known-answer vectors (not shipped by the RustCrypto crates; the normative parameter-size conformance test is in place); a live Postgres integration test (no database); `cargo audit`/`cargo machete` binaries (not installed in this environment); the full `tests/contract` gate (the published `thesix` strips the `testkit::coverage` module it needs — the lib-level `contract_machine_check` covers the PQC/version invariants); and a `thesix` `IntegrityCheck::Cryptographic` enum variant (the trait is sealed by a blanket `Hash` impl; the `Cryptographic` marker + `ContentDigest::signed` are the non-breaking surface).
+
+### Added
+- `docs/daf-utilization-flag.md` + `docs/daf-utilization-flag.json` — the 0.3
+  utilization flag: an AST-grade structural-resolution pass (use-path symbol
+  sets, body-verified references with string literals blanked, macro-keyed use
+  sites, one-hop barrel crediting) over the `daf-*` / `themql-*` / `prv-*`
+  engine surface against a downstream consumer's resolved tree. Per-engine
+  utilization (`daf-core` 19.5%, `themql-core` 17.2%, `prv-filter` 27.3%,
+  `prv-optimizer` 24.3%, `prv-evaluation` 20.0%; the transport/runtime/FFI/
+  messaging legs 0%), the unused-capability groups (types/traits/macros/
+  adapters/policy), and the sanitized value cases. No source change.
+- `docs/proposals/daf-production-readiness.md` — the production-readiness
+  program (design-first): the per-crate gap audit across 8 axes
+  (tenancy/resilience/persistence/observability/config/hot-path
+  latency/assertion gates/supply-chain), the 0.2-facade retirement arc
+  (0.3.x deprecated-in-place → 0.4.0 feature-gated → 0.5.0 removed), the
+  six-wave plan, and the "what only a downstream integration test proves"
+  row.
+- `docs/daf-graphql-seam-design.md` — the GraphQL-seam annex: the
+  `crates/daf-graphql` adapter member (the transport-blind law preserved),
+  the typed-schema thesis (the declaration macros author the field and its
+  wired types — one line per resource), the SDL/DDL agreement artifacts,
+  the generation-driven subscription design, and the eval-surface fit.
+  No source/manifest/lock change.
+
+### Changed
+
+- Supply-chain hygiene: `daf-messaging`'s manifest no longer declares its four
+  unused dependencies (`daf-core`, `daf-algorithms`, `async-trait`, `tokio` —
+  the 2-line shell references none of them, which is exactly what
+  `cargo machete` now proves in CI). The crate's role disposition (the
+  generation-watch subscription home or retirement) is W-P5/W-P6 and re-adds
+  only what that wave requires. No API or lock-graph change.
 - The supply-chain green-block heal, graphify legs, test contract: `tests/unit/test_graphify.py` pinned the strict non-empty `source_file` contract the CI graphify job disproved (`test_source_file_must_be_non_empty_string` failed on main run 49669042796 the moment the validator matched real output). Replaced with the measured reality as regression tests: `test_symbol_node_empty_source_file_is_accepted` (empty string = the symbol-node marker), `test_source_file_must_be_string_type` (a non-string source_file remains corruption), and `test_symbol_node_without_source_file_key_and_real_node_alongside` (the snapshot's coexistence shape). Unit run 21/21 green.
 - The supply-chain green-block heal, graphify leg (the last blocker): the CI `graphify` job has failed since its first live run (Nov 14 run 43654154100 — masked ever since because the job sits behind `build` ← `supply-chain`, which stayed red until the advisory heal). Root cause: `graphify_affected.py`'s schema validator demanded a non-empty `source_file` on every node, but graphify's real extract emits symbol nodes (types, traits, macros) with `source_file: ""` — 394/1811 measured fresh, 392/1809 in the committed snapshot. Contract corrected to the tool's actual output: `source_file`, when present, must be a string (the empty string is the symbol-node marker; a wrong type is corruption), with the exact-equality path matching and the `_canonical_node_id` fallback warning keeping tracing honest. CI flow reproduced locally end-to-end (`graphify_report.py` extract/diagnose/cap/tree/callflow + `graphify_affected.py --base origin/main`), both green.
 - The supply-chain green-block heal, url leg: lock bump 2.5.8 -> 2.5.9 clears cargo-audit's remaining vulnerability — RUSTSEC-2026-0592 (stack overflow in Url::origin() on nested blob: URLs, denial-of-service, patched >=2.5.9; servo/rust-url#1186: origin() now takes the inner URL's origin only for http/https/file schemes, opaque otherwise). Discovered in the CI cargo-audit step after the deny leg cleared — cargo-audit is a second, independently-syncing RustSec scanner the deny advisory gate does not cover; triage by deny alone must not be treated as authoritative. form_urlencoded 1.2.2 -> 1.2.3 rode along as url 2.5.9's dep-graph refresh; `cargo deny check` all four legs green and `cargo audit` (v0.23.0, fresh DB clone) exits 0 locally.
@@ -51,59 +188,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-
-- The `daf-cache` L3 Postgres tier realized: the feature-gated stub
-  (`PostgresCache` with `_pool: ()`, a trait-incomplete `delete_prefix`, and
-  no `tier()` — undeclared in `lib.rs`, thus never compiled) became a real
-  pg-backed remote shared tier behind the new `postgres` feature flag
-  (optional `sqlx` 0.9, default-features off). Session/row storage
-  (`daf_cache_entries`: `key TEXT PRIMARY KEY`, `value BYTEA`), three
-  construction inlets (`connect` eager + idempotent `ensure_schema`,
-  `connect_lazy`, `with_pool`), the full `Cache` trait contract (L3 origin
-  markers, pre-I/O `Vec<u8>` value-contract rejection, literal-prefix
-  `delete_prefix` with `ESCAPE '\'`, `shake`/`clear`), and the trait battery
-  (`tests/postgres_cache_tests.rs`): server-free legs always run; live legs
-  gate on `DAF_CACHE_PG_URL` with a recorded skip. The crate's
-  no-runtime-dependency default posture is unchanged. No release band taken
-  (publish cadence stays with the owner); a stacked L4 leg adds the
-  `SledCache` rung battery separately, and the utilization flag's tier-stub
-  claim carries a dated erratum (`docs/daf-utilization-flag.md`).
-
-## [Unreleased]
-
-### Added
-
-- `docs/daf-utilization-flag.md` + `docs/daf-utilization-flag.json` — the 0.3
-  utilization flag: an AST-grade structural-resolution pass (use-path symbol
-  sets, body-verified references with string literals blanked, macro-keyed use
-  sites, one-hop barrel crediting) over the `daf-*` / `themql-*` / `prv-*`
-  engine surface against a downstream consumer's resolved tree. Per-engine
-  utilization (`daf-core` 19.5%, `themql-core` 17.2%, `prv-filter` 27.3%,
-  `prv-optimizer` 24.3%, `prv-evaluation` 20.0%; the transport/runtime/FFI/
-  messaging legs 0%), the unused-capability groups (types/traits/macros/
-  adapters/policy), and the sanitized value cases. No source change.
-- `docs/proposals/daf-production-readiness.md` — the production-readiness
-  program (design-first): the per-crate gap audit across 8 axes
-  (tenancy/resilience/persistence/observability/config/hot-path
-  latency/assertion gates/supply-chain), the 0.2-facade retirement arc
-  (0.3.x deprecated-in-place → 0.4.0 feature-gated → 0.5.0 removed), the
-  six-wave plan, and the "what only a downstream integration test proves"
-  row.
-- `docs/daf-graphql-seam-design.md` — the GraphQL-seam annex: the
-  `crates/daf-graphql` adapter member (the transport-blind law preserved),
-  the typed-schema thesis (the declaration macros author the field and its
-  wired types — one line per resource), the SDL/DDL agreement artifacts,
-  the generation-driven subscription design, and the eval-surface fit.
-  No source/manifest/lock change.
-
-### Changed
-
-- Supply-chain hygiene: `daf-messaging`'s manifest no longer declares its four
-  unused dependencies (`daf-core`, `daf-algorithms`, `async-trait`, `tokio` —
-  the 2-line shell references none of them, which is exactly what
-  `cargo machete` now proves in CI). The crate's role disposition (the
-  generation-watch subscription home or retirement) is W-P5/W-P6 and re-adds
-  only what that wave requires. No API or lock-graph change.
+- **`daf-crypto` 0.3.2 — the ML-KEM/ML-DSA sealed-envelope authority.** The single crypto surface: `DafKeyring` (generate/`key_id`/sign/verify/keys/`seal_self`/`open_self`/`seal_to` recipient-ek), the canonical-bytes contract `kem_ct ‖ aead_ct ‖ key_id ‖ version` (big-endian), sign/verify over canonical bytes (`sign_sealed`/`verify_sealed`), the portable `SealedEntry` JSON codec, and the `sign_entry`/`verify_entry` routing daf-core and daf-application consume. `daf-ffi` keeps only C-ABI status-code marshalling (`pub use daf_crypto::DafKeyring`; `daf_ffi::crypto` unchanged); `c_abi_ml_dsa_and_ml_kem_round_trip` is unchanged and green. Wire behavior byte-identical (the moved logic is the same code).
+- **`daf-six` 0.3.2 — the thesix-facing cache façade.** Re-export only (daf-core keeps its 0.3.x definitions): `Generation`, `DafCache`, `DafCacheValue`, `cache_context`, `native_cache`, `DafCacheExt`, `MokaCache`, `CacheError` + `From<thesix::CacheError>`. The plan-of-record name mitred consumes.
+- **`daf-agents` 0.1.0 — the agentic skeleton on rig.** `rig-core =0.48.0-rc.2` (default features off), daf-core/daf-application beneath it. `Tool::call(&input, &ToolAccess, &Subject)` with a compile-enforced data-access-only invariant (`ToolAccess` wraps `AccessSource::Generic` JSON-boundary rows or `AccessSource::Application` `DataAccess::query/post/put/delete` by identity; no keyring/storage/transport surface exists for a tool); `AgentBuilder`/`Agent` keyed on `Tool::name`; unwired source fails closed through an empty `DomainDataAccess`; `NoopTool`; the rig bridge (`RigTool` + `RigToolName`, `ToolContext` ignored so no host capability crosses).
+- **`theDAF.toml` `[crypto]`, `[daf_six]`, `[agents]`.** Machine-checked keys with gate bindings to the new-crate tests.
 
 ## [0.3.2] - 2026-10-25
 
@@ -238,6 +326,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HierarchicalCache` miss propagation does not bypass authorization; `DataAccess` handles auth independently per tier
 
 ## [Unreleased]
+
+### Added
+
+### Removed
+
+### Notes
 
 ### Added
 

@@ -12,6 +12,13 @@
 #   the registry already has it.
 # - Uses --allow-dirty so the pending Cargo.toml metadata fixes are included
 #   without requiring a git commit.
+# - DOC QUALITY DOES NOT BLOCK THIS TIMER. The batch publishes in dependency
+#   order on the clock; the docs.rs posture ([package.metadata.docs.rs]
+#   all-features = true per crate, strict rustdoc gate in CI) is committed
+#   BEFORE the batch fires. If docs land after a crate publishes anyway, the
+#   batch may thin-patch later: republishing only re-renders docs on the next
+#   version bump, so a crate whose docs landed post-publish carries the note
+#   into its following release rather than re-publishing the same version.
 # - Handles crates.io 429 rate limits by sleeping until the server-provided
 #   retry time (+60s buffer) and retrying. Sleeps between crates so the
 #   index can propagate dependencies.
@@ -26,16 +33,30 @@ MAX_ATTEMPTS=20
 
 # Dependency order: leaves first. daf-core already live but kept in the
 # list so the script is idempotent (skipped if already on the registry).
+# `thesix =0.6.0` is the generation authority and the native PQC/cache
+# backend; publish it first (it lives in the sibling `../theSix` repo, not
+# this workspace). `daf-cache` is retired — the ladder is `thesix::CacheManager`.
+# `daf-resilience` is the leaf-of-leaves (no sibling dependencies — bucket/
+# retry/breaker authorities; EVERY daf-* consumer follows it): it publishes
+# FIRST alongside daf-crypto (daf-crypto itself depends on the sibling
+# thesix, so the resilience leaf leads the batch). `daf-crypto` precedes
+# daf-core: daf-core 0.3.2+ routes its SignedSubject / cache signing through
+# it. `daf-six` follows daf-core (pure façade over it); `daf-agents` sits at
+# the top of the graph and publishes last.
+# crates.io batching remains owner-deferred (recorded in the CHANGELOG).
 CRATES=(
+  daf-resilience
+  daf-crypto
   daf-core
+  daf-six
   daf-runtime
   daf-repository
   daf-algorithms
-  daf-cache
   daf-messaging
   daf-application
   daf-http
   daf-ffi
+  daf-agents
 )
 
 log() {

@@ -65,6 +65,11 @@ version = 2
 allow = [
     "Apache-2.0",
     "BSD-3-Clause",
+    # aws-lc-rs 1.20.0 rides daf-crypto 0.3.5's published graph (registry row;
+    # the TLS wave's rustls aws_lc_rs backend) — its expression is
+    # "ISC AND (Apache-2.0 OR ISC)"; ISC is the Amazon-provided crypto
+    # library's own license (OpenSSL/ISC heritage), a permissive carrier.
+    "ISC",
     "MIT",
     "Unicode-3.0",
     "Unlicense",

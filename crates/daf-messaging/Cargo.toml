@@ -7,8 +7,47 @@ description = "Messaging primitives for the Data Access Factory (DAF)"
 repository.workspace = true
 keywords = ["data-access", "messaging", "events"]
 
-# No [dependencies]: the shell carries none until its role lands (the
-# generation-watch subscription home per
-# docs/daf-graphql-seam-design.md §D — the wave that re-homes it re-adds the
-# deps it needs). Supply-chain hygiene (W-P2): an empty published crate must
-# not declare unused dependencies.
+[dependencies]
+daf-crypto.workspace = true
+# The resilience primitives: bucket/retry/breaker authorities — the worker's
+# breaker ladder and backoff computation delegate to them (single authority;
+# `theDAF.toml [resilience]`). Tokio-free core, sync — this crate's async
+# runner stays the consumer glue.
+daf-resilience.workspace = true
+thiserror = "2"
+# Object-safe async `Worker` trait (boxed futures); already a workspace pin.
+async-trait.workspace = true
+# The worker substrate's runner layer only: rt (spawn) + time (per-attempt
+# timeout, tick sleep). No default features, no net — the policy (concurrency,
+# backoff, breaker) is daf-messaging's, never ambient.
+tokio = { version = "1", default-features = false, features = ["rt", "time"] }
+# The worker-pool state machine is scheduling-sensitive (claims, permits,
+# breaker rungs): the loom MODEL rides this optional dep behind the `loom`
+# feature — `cargo test -p daf-messaging --features loom loom_model`.
+loom = { version = "0.7", optional = true }
+
+[dev-dependencies]
+thesix.workspace = true
+# Testing discipline (program mandate): proptest at the envelope codec
+# boundary (arbitrary payloads → seal → open; tamper → typed rejection).
+proptest.workspace = true
+# Runner/soak test plumbing: macros for #[tokio::test], multi-thread flavor
+# for the flag-gated worker storm.
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "time"] }
+
+[features]
+# Loom model of the worker-pool state machine (off by default; CI does not
+# pay the exploration — the gate is an explicit --features loom run).
+loom = ["dep:loom"]
+
+[lints]
+workspace = true
+# docs.rs posture (2026-12-15 decision): the all-features rustdoc build with
+# `-D warnings` passes locally for the whole workspace, and the only optional
+# feature dependencies (loom, token-bucket toggle) are pure Rust — so the
+# docs.rs build renders with all features. daf-crypto note: `aws-lc-rs` is an
+# unconditional dependency here, so its `aws-lc-sys` C build runs on docs.rs
+# for this crate either way; aws-lc-sys's build script detects docs.rs and
+# uses its prebuilt-NASM/binding path, which is the supported docs.rs posture.
+[package.metadata.docs.rs]
+all-features = true
