@@ -58,6 +58,16 @@ for tool in uv cargo cargo-deny cargo-machete cargo-audit; do
     }
 done
 
+# Force the CI root-target layout for the battery: CI builds into
+# REPO_ROOT/target (no host-wide overrides exist there); this host's global
+# ~/.cargo/config.toml points build.target-dir at a shared pool, which breaks
+# the parity harness's contract (tests/unit/test_differential_parity.py
+# resolves the built binary at REPO_ROOT/target/debug/daf-parity and builds
+# it with this same env) and couples the battery to whatever else is writing
+# the pool. The battery is the CI posture, locally: root target, sccache
+# wrapper unchanged.
+export CARGO_TARGET_DIR="$REPO_ROOT/target"
+
 battery_i=0
 step() { # step <label> <cmd...>
     local label="$1"
