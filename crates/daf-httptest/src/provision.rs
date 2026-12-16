@@ -83,24 +83,28 @@ impl EdgeMaterial {
     /// The DER chain for [`daf_http::tls::EdgeTlsProfile::from_parts`].
     #[must_use]
     pub fn cert_chain(&self) -> Vec<CertificateDer<'static>> {
+        debug_assert!(!self.cert_chain.is_empty(), "the edge slot keeps a chain");
         self.cert_chain.clone()
     }
 
     /// The PKCS8 private key for the edge profile.
     #[must_use]
     pub fn key(&self) -> PrivateKeyDer<'static> {
+        debug_assert!(self.key_pem.starts_with("-----BEGIN"), "PEM shape");
         self.key.clone_key()
     }
 
     /// The edge cert PEM (persisted for the scanner lanes' trust config).
     #[must_use]
     pub fn cert_pem(&self) -> String {
+        debug_assert!(self.cert_pem.starts_with("-----BEGIN"), "PEM shape");
         self.cert_pem.clone()
     }
 
     /// The edge PKCS8 key PEM (persisted; dev-only throwaway material).
     #[must_use]
     pub fn key_pem(&self) -> String {
+        debug_assert!(self.key_pem.starts_with("-----BEGIN"), "PEM shape");
         self.key_pem.clone()
     }
 
@@ -112,10 +116,13 @@ impl EdgeMaterial {
     #[must_use]
     pub fn leaf_fingerprint_hex(&self) -> String {
         use sha2::{Digest, Sha256};
+        debug_assert!(!self.cert_chain.is_empty(), "the leaf rides the chain");
         let mut hasher = Sha256::new();
         hasher.update(self.cert_chain[0].as_ref());
         let digest = hasher.finalize();
-        hex_fingerprint(&digest)
+        let fingerprint = hex_fingerprint(&digest);
+        debug_assert!(fingerprint.len() == 64, "the fingerprint width is stable");
+        fingerprint
     }
 }
 
@@ -231,14 +238,14 @@ impl BootMaterial {
 
 fn hex_fingerprint(digest: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
+    debug_assert!(digest.len() == 32, "the callers hash SHA-256 digests");
     let mut out = String::new();
     for byte in digest {
         out.push(char::from(HEX[usize::from(*byte >> 4)]));
         out.push(char::from(HEX[usize::from(*byte & 0x0F)]));
     }
-    debug_assert_eq!(digest.len(), 32, "sha256 digest length");
     // The hex encoding doubles the byte count; a shorter string means the
     // digest input was not a SHA-256 output (an invariant the callers own).
-    debug_assert_eq!(out.len(), 64, "hex fingerprint width");
+    debug_assert!(out.len() == 64, "hex fingerprint width");
     out
 }

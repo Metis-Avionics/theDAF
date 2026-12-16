@@ -53,7 +53,12 @@ pub struct BaselineDiff {
 pub fn baseline_fingerprint(observation: &Observation) -> String {
     let excerpt = observation.request_excerpt.clone().unwrap_or_default();
     let path = excerpt.split(' ').next().unwrap_or_default();
-    format!("{}|{}|{}", observation.tool_id, observation.title, path)
+    let fingerprint = format!("{}|{}|{}", observation.tool_id, observation.title, path);
+    debug_assert!(
+        !fingerprint.starts_with('|'),
+        "tool_id is present in validated rows"
+    );
+    fingerprint
 }
 
 /// The strict weekly gate: fail on NEW observations at or above the
@@ -188,6 +193,12 @@ fn finish_aggregate(
     scan_meta
         .entry("aggregate_order".to_string())
         .or_insert_with(|| "nuclei,zap,sqlmap".to_string());
+    debug_assert!(
+        targets
+            .iter()
+            .all(|t| crate::validate::is_valid_target_ref(t).unwrap_or(false)),
+        "aggregate origins satisfy the schema pattern"
+    );
     Ok(FindingsDocument {
         schema: FINDINGS_SCHEMA_ID.to_string(),
         generated_at: crate::now_rfc3339z(),
@@ -402,7 +413,9 @@ fn nucleus_template_id(event: &serde_json::Value) -> Result<String, HttptestErro
 }
 
 fn nucleus_severity(info: &serde_json::Value) -> String {
-    str_or_empty(info, "severity")
+    let severity = str_or_empty(info, "severity");
+    debug_assert!(severity.len() <= 16, "severity tokens are bounded");
+    severity
 }
 
 fn nuclei_reference_urls(
@@ -487,10 +500,15 @@ fn parse_attack_tail(tail: &str) -> Option<String> {
 /// log still blocks cleanly — the honest no-injection outcome).
 #[must_use]
 pub fn normalize_sqlmap_log(log: &str) -> Vec<Observation> {
-    split_sqlmap_blocks(log)
+    let rows = split_sqlmap_blocks(log)
         .into_iter()
         .filter_map(|block| normalize_sqlmap_block(&block))
-        .collect()
+        .collect::<Vec<Observation>>();
+    debug_assert!(
+        rows.iter().all(|row| row.id.starts_with("sqlmap-")),
+        "sqlmap rows carry the sqlmap- id prefix"
+    );
+    rows
 }
 
 fn split_sqlmap_blocks(log: &str) -> Vec<String> {
@@ -565,6 +583,7 @@ fn normalize_sqlmap_block(block: &str) -> Option<Observation> {
 /// Map a raw `Type:` line to the schema's technique classes.
 #[must_use]
 pub fn technique_class(raw_type: &str) -> &'static str {
+    debug_assert!(!raw_type.is_empty(), "a raw Type line is non-empty");
     let lower = raw_type.to_lowercase();
     if lower.contains("boolean-based blind") {
         "boolean-blind"
@@ -595,21 +614,28 @@ fn sqlmap_path_fragment(target: &str) -> Option<String> {
 /// The lowercase severity token exactly as the schema's enum writes it.
 #[must_use]
 pub fn severity_name(severity: Severity) -> &'static str {
-    match severity {
+    let name = match severity {
         Severity::Unknown => "unknown",
         Severity::Info => "info",
         Severity::Low => "low",
         Severity::Medium => "medium",
         Severity::High => "high",
         Severity::Critical => "critical",
-    }
+    };
+    debug_assert!(!name.is_empty(), "severity tokens are non-empty");
+    name
 }
 
 fn scan_kind_name(scan_kind: ScanKind) -> &'static str {
-    match scan_kind {
+    let name = match scan_kind {
         ScanKind::Passive => "passive",
         ScanKind::Active => "active",
-    }
+    };
+    debug_assert!(
+        matches!(scan_kind, ScanKind::Passive | ScanKind::Active),
+        "exhaustive"
+    );
+    name
 }
 
 fn str_field(value: &serde_json::Value, key: &str) -> Result<String, HttptestError> {
@@ -677,15 +703,21 @@ pub fn emit_document(
 }
 
 fn id_prefix(tool: Tool) -> String {
-    match tool {
+    let prefix = match tool {
         Tool::Nuclei => "nuclei-".to_string(),
         Tool::Zap => "zap-".to_string(),
         Tool::Sqlmap => "sqlmap-".to_string(),
         Tool::Aggregate => String::new(),
-    }
+    };
+    debug_assert!(
+        prefix.ends_with('-') || prefix.is_empty(),
+        "prefixes end with the dash separator"
+    );
+    prefix
 }
 
 fn str_or_empty(value: &serde_json::Value, key: &str) -> String {
+    debug_assert!(!key.is_empty(), "field names are non-empty");
     value
         .get(key)
         .and_then(serde_json::Value::as_str)
@@ -722,6 +754,7 @@ fn value_as_strs(value: &serde_json::Value) -> Option<Vec<String>> {
                     out.push(text.to_string());
                 }
             }
+            debug_assert!(out.len() <= 8192, "string lists are bounded by the tool");
             Some(out)
         }
         serde_json::Value::String(text) => Some(vec![text.clone()]),

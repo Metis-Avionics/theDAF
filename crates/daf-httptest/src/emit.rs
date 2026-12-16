@@ -119,6 +119,10 @@ impl Severity {
     /// honest `Unknown`, never a silent downgrade to info.
     #[must_use]
     pub fn from_zap_riskcode(riskcode: &str) -> Self {
+        debug_assert!(
+            !riskcode.contains('\n'),
+            "risk codes are single-line tokens"
+        );
         match riskcode {
             "3" => Self::High,
             "2" => Self::Medium,
@@ -132,6 +136,7 @@ impl Severity {
     /// enum is `Unknown`.
     #[must_use]
     pub fn from_nuclei(severity: &str) -> Self {
+        debug_assert!(!severity.contains('\n'), "severity tokens are single-line");
         match severity {
             "critical" => Self::Critical,
             "high" => Self::High,
@@ -165,6 +170,10 @@ impl Confidence {
     /// the literal string forms the report can carry.
     #[must_use]
     pub fn from_zap(confidence: &str) -> Self {
+        debug_assert!(
+            !confidence.contains('\n'),
+            "confidence tokens are single-line"
+        );
         match confidence {
             "3" => Self::High,
             "2" => Self::Medium,

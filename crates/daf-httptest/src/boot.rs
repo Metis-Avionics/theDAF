@@ -209,18 +209,20 @@ fn persist_material(args: &BootArgs, material: &BootMaterial) -> Result<(), Http
         .map_err(|e| HttptestError::Persist(format!("edge cert write: {e}")))?;
     std::fs::write(&key_path, material.edge().key_pem())
         .map_err(|e| HttptestError::Persist(format!("edge key write: {e}")))?;
-    write_endpoints_manifest(args, fixture_id_of(material))?;
+    // The endpoints manifest names the query-route shapes; the concrete
+    // fixture id rides the state file (the CI assert reads both).
+    let state_rides_the_dir =
+        std::fs::metadata(args.persist_dir.join("scan-target.state.json")).is_ok();
+    debug_assert!(
+        state_rides_the_dir,
+        "the boot state is persisted before the manifest"
+    );
+    write_endpoints_manifest(args)?;
     debug_assert!(cert_path.exists(), "edge cert persisted");
     Ok(())
 }
 
-fn fixture_id_of(_material: &BootMaterial) -> String {
-    // The endpoints manifest names the query-route shape; the concrete
-    // fixture id rides the state file (the CI assert reads both).
-    String::new()
-}
-
-fn write_endpoints_manifest(args: &BootArgs, _fixture_id: String) -> Result<(), HttptestError> {
+fn write_endpoints_manifest(args: &BootArgs) -> Result<(), HttptestError> {
     let manifest = json!({
         "url": format!("https://127.0.0.1:{}", args.edge_port),
         "endpoints": [

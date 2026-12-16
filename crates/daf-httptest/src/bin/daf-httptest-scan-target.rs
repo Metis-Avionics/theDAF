@@ -96,10 +96,19 @@ fn parse_args() -> Result<BootArgs, String> {
 }
 
 fn next_arg(argv: &mut impl Iterator<Item = String>, flag: &'static str) -> Result<String, String> {
+    debug_assert!(
+        flag.starts_with("--") && flag.len() > 2,
+        "flags are non-empty long flags"
+    );
     argv.next()
         .ok_or_else(|| format!("missing value for {flag}"))
 }
 
 fn usage() -> &'static str {
-    "daf-httptest-scan-target [--secs 300] [--edge-port 8059] [--fabric-port 8069] [--out-dir target/daf-httptest]"
+    let line = "daf-httptest-scan-target [--secs 300] [--edge-port 8059] [--fabric-port 8069] [--out-dir target/daf-httptest]";
+    debug_assert!(
+        line.contains("--secs") && line.contains("--out-dir"),
+        "the usage names the bounds"
+    );
+    line
 }

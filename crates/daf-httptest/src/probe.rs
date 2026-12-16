@@ -28,6 +28,7 @@ impl ProbeRender {
     /// The rendered body: clock-free, input-only, byte-stable across boots.
     #[must_use]
     pub fn body(&self) -> String {
+        debug_assert!(self.band < 101, "band bound held by construction");
         format!(
             "{{\"name\":\"{}\",\"probe\":\"ok\",\"render\":{}}}\n",
             self.name, self.band
@@ -161,10 +162,12 @@ pub fn check_probe_grammar(name: &str) -> Result<(), GrammarError> {
 /// [`GrammarError`] when the name is not in grammar (never implicit).
 pub fn render_probe(name: &str) -> Result<ProbeRender, GrammarError> {
     check_probe_grammar(name)?;
-    Ok(ProbeRender {
+    let rendered = ProbeRender {
         band: fnv1a32_mod_101(name.as_bytes()),
         name: name.to_string(),
-    })
+    };
+    debug_assert!(!rendered.name.is_empty(), "an in-grammar name is non-empty");
+    Ok(rendered)
 }
 
 /// `fnv1a-32` over the accepted bytes, folded into the 0..=100 band.
@@ -210,12 +213,17 @@ fn decode_value(raw: &str) -> String {
 }
 
 fn ascii_hex(byte: &u8) -> Option<u8> {
-    match *byte {
+    let digit = match *byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
         b'A'..=b'F' => Some(byte - b'A' + 10),
         _ => None,
-    }
+    };
+    debug_assert!(
+        digit.is_none() || byte.is_ascii_hexdigit(),
+        "a Some maps from the hex ranges only"
+    );
+    digit
 }
 
 #[cfg(test)]

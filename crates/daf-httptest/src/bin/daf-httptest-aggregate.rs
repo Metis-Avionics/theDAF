@@ -53,81 +53,120 @@ struct AggregateArgs {
     step_summary: bool,
 }
 
+/// One run's raw flags (pre-assembly); Option slots for the required ones.
+#[derive(Default)]
+struct RawFlags {
+    schema: Option<String>,
+    findings_dir: Option<String>,
+    output: Option<String>,
+    expected_names: Option<Vec<String>>,
+    overrides: ReasonOverrides,
+    summary: Option<String>,
+    step_summary: bool,
+}
+
 fn parse_argv(argv: &[String]) -> Result<AggregateArgs, String> {
-    let mut schema: Option<String> = None;
-    let mut findings_dir: Option<String> = None;
-    let mut output: Option<String> = None;
-    let mut expected_names: Vec<String> = Vec::new();
-    let mut overrides: BTreeMap<String, String> = BTreeMap::new();
-    let mut summary: Option<String> = None;
-    let mut step_summary = false;
+    let mut flags = RawFlags::default();
     let mut index = 0;
     while index < argv.len() {
-        match argv[index].as_str() {
-            "--schema" => {
-                schema = Some(value_at(argv, index + 1)?);
-                index += 2;
-            }
-            "--findings-dir" => {
-                findings_dir = Some(value_at(argv, index + 1)?);
-                index += 2;
-            }
-            "--output" => {
-                output = Some(value_at(argv, index + 1)?);
-                index += 2;
-            }
-            "--expected" => {
-                expected_names = value_at(argv, index + 1)?
-                    .split(',')
-                    .map(str::to_string)
-                    .collect();
-                index += 2;
-            }
-            "--missing" => {
-                let pair = value_at(argv, index + 1)?;
-                let (tool, reason) = pair
-                    .split_once('=')
-                    .ok_or_else(|| format!("--missing {pair}: want tool=reason"))?;
-                overrides.insert(tool.to_string(), reason.to_string());
-                index += 2;
-            }
-            "--summary" => {
-                summary = Some(value_at(argv, index + 1)?);
-                index += 2;
-            }
-            "--step-summary" => {
-                step_summary = true;
-                index += 1;
-            }
-            other => return Err(format!("unknown aggregate argument {other}")),
-        }
+        index = apply_flag(argv, index, &mut flags)?;
     }
-    let expected = expected_names
+    let expected = flags
+        .expected_names
+        .as_deref()
+        .ok_or_else(|| "missing --expected".to_string())?
         .iter()
         .map(|name| parse_tool(name))
         .collect::<Result<Vec<Tool>, _>>()?;
+    let with_reasons = expected_missing(&expected, &flags.overrides);
+    debug_assert!(
+        with_reasons.iter().all(|row| !row.reason.is_empty()),
+        "missing reasons are loud strings"
+    );
+    Ok(AggregateArgs {
+        schema: flags.schema.ok_or_else(|| "missing --schema".to_string())?,
+        findings_dir: flags
+            .findings_dir
+            .ok_or_else(|| "missing --findings-dir".to_string())?,
+        output: flags.output.ok_or_else(|| "missing --output".to_string())?,
+        expected: with_reasons,
+        summary: flags.summary,
+        step_summary: flags.step_summary,
+    })
+}
+
+/// Apply one flag at `index`; returns the next index. Value flags consume
+/// two slots; `--step-summary` consumes one.
+fn apply_flag(argv: &[String], index: usize, flags: &mut RawFlags) -> Result<usize, String> {
+    match argv[index].as_str() {
+        "--schema" => {
+            flags.schema = Some(value_at(argv, index + 1)?);
+            Ok(index + 2)
+        }
+        "--findings-dir" => {
+            flags.findings_dir = Some(value_at(argv, index + 1)?);
+            Ok(index + 2)
+        }
+        "--output" => {
+            flags.output = Some(value_at(argv, index + 1)?);
+            Ok(index + 2)
+        }
+        "--expected" => {
+            let names: Vec<String> = value_at(argv, index + 1)?
+                .split(',')
+                .map(str::to_string)
+                .collect();
+            flags.expected_names = Some(names);
+            Ok(index + 2)
+        }
+        "--missing" => {
+            let pair = value_at(argv, index + 1)?;
+            let (tool, reason) = pair
+                .split_once('=')
+                .ok_or_else(|| format!("--missing {pair}: want tool=reason"))?;
+            flags.overrides.insert(tool.to_string(), reason.to_string());
+            Ok(index + 2)
+        }
+        "--summary" => {
+            flags.summary = Some(value_at(argv, index + 1)?);
+            Ok(index + 2)
+        }
+        "--step-summary" => {
+            flags.step_summary = true;
+            Ok(index + 1)
+        }
+        other => Err(format!("unknown aggregate argument {other}")),
+    }
+}
+
+/// The expected-tools list with each absent tool's LOUD reason (the
+/// `--missing` overrides carry per-tool reasons; the default row is the
+/// honest no-artifact line). Order rides the schema's aggregate order.
+fn expected_missing(
+    expected: &[Tool],
+    overrides: &std::collections::BTreeMap<String, String>,
+) -> Vec<MissingTool> {
     debug_assert!(
         expected.iter().all(|t| TOOL_ORDER.contains(t)),
         "expected tools ride the schema's aggregate order"
     );
-    let with_reasons = expected
-        .into_iter()
+    expected
+        .iter()
         .map(|tool| {
             let reason = overrides.get(tool.name()).cloned().unwrap_or_else(|| {
                 "no findings artifact ingested for this tool this run".to_string()
             });
-            MissingTool { tool, reason }
+            MissingTool {
+                tool: *tool,
+                reason,
+            }
         })
-        .collect();
-    Ok(AggregateArgs {
-        schema: schema.ok_or_else(|| "missing --schema".to_string())?,
-        findings_dir: findings_dir.ok_or_else(|| "missing --findings-dir".to_string())?,
-        output: output.ok_or_else(|| "missing --output".to_string())?,
-        expected: with_reasons,
-        summary,
-        step_summary,
-    })
+        .collect()
 }
+
+/// The per-tool reason overrides (`--missing tool=reason`), keyed by the
+/// lowercase tool name.
+type ReasonOverrides = BTreeMap<String, String>;
 
 fn collect_artifacts(dir: &str, output: &str) -> Result<Vec<String>, (i32, String)> {
     let entries =
@@ -224,10 +263,20 @@ fn write_document(
 }
 
 fn join_dir(dir: &str, name: &str) -> String {
-    Path::new(dir).join(name).display().to_string()
+    debug_assert!(
+        !dir.is_empty() && !name.is_empty(),
+        "path parts are non-empty"
+    );
+    let joined = Path::new(dir).join(name).display().to_string();
+    debug_assert!(joined.contains(name), "the artifact name rides the path");
+    joined
 }
 
 fn value_at(argv: &[String], index: usize) -> Result<String, String> {
+    debug_assert!(
+        argv.iter().all(|a| !a.is_empty()),
+        "argv holds non-empty tokens"
+    );
     argv.get(index)
         .cloned()
         .ok_or_else(|| "missing argument value".to_string())

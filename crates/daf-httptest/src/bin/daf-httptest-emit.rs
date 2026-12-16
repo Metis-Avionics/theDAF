@@ -191,6 +191,10 @@ fn evaluate_gate(
 }
 
 fn value_at(argv: &[String], index: usize) -> Result<String, String> {
+    debug_assert!(
+        argv.iter().all(|a| !a.is_empty()),
+        "argv holds non-empty tokens"
+    );
     argv.get(index)
         .cloned()
         .ok_or_else(|| "missing argument value".to_string())
