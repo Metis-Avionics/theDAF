@@ -69,10 +69,8 @@ impl SecureMessaging {
         recipient_ek: &[u8],
         recipient_suite: daf_crypto::MlKemSuite,
     ) -> Result<SecureMessage, MessagingError> {
-        debug_assert!(
-            !recipient_ek.is_empty(),
-            "recipient ML-KEM key must not be empty"
-        );
+        // An empty/truncated recipient key is caller input: the seal below
+        // refuses it typed, in every profile.
         let sealed = self.keyring.seal(
             payload,
             recipient_ek,
@@ -84,6 +82,7 @@ impl SecureMessaging {
         // `kem_ct ‖ aead_ct ‖ key_id ‖ version` (big-endian version).
         let canon = sealed_canonical_bytes(&sealed);
         let signature = self.keyring.sign(&canon)?;
+        debug_assert!(!signature.is_empty(), "a sealed frame is signed");
         Ok(SecureMessage {
             sealed,
             signature,
@@ -101,15 +100,28 @@ impl SecureMessaging {
         msg: &SecureMessage,
         recipient_suite: daf_crypto::MlKemSuite,
     ) -> Result<Vec<u8>, MessagingError> {
-        debug_assert!(
-            !msg.signature.is_empty(),
-            "ML-DSA signature must not be empty"
-        );
+        // Every label on the frame must agree with the sealed record it
+        // wraps, and the suite the caller expects must be the suite the
+        // record claims: a mismatched signer/version/suite or unminted
+        // metadata is refused, never verified-around.
+        let expected_suite = match recipient_suite {
+            daf_crypto::MlKemSuite::MlKem512 => "ml-kem-512",
+            daf_crypto::MlKemSuite::MlKem768 => "ml-kem-768",
+            daf_crypto::MlKemSuite::MlKem1024 => "ml-kem-1024",
+        };
+        if msg.signer_key_id.is_empty()
+            || msg.signer_key_id != msg.sealed.key_id
+            || msg.version != msg.sealed.version
+            || msg.sealed.kem_suite != expected_suite
+            || !daf_crypto::sealed_metadata_is_minted_shape(&msg.sealed)
+        {
+            return Err(MessagingError::Malformed);
+        }
         // Verify before open, over the daf-crypto canonical bytes.
         let canon = sealed_canonical_bytes(&msg.sealed);
         self.keyring
             .verify_trusted(&msg.signer_key_id, &canon, &msg.signature)?;
-        let _ = recipient_suite;
+        debug_assert!(!msg.signature.is_empty(), "a verified frame was signed");
         let pt = self.keyring.open(&msg.sealed)?;
         Ok(pt)
     }
@@ -135,6 +147,9 @@ impl SecureMessaging {
         if key_id.is_empty() {
             return Err(MessagingError::Malformed);
         }
+        transport
+            .validate()
+            .map_err(|_| MessagingError::Malformed)?;
         Ok(crate::FabricProfile {
             transport,
             envelope: crate::EnvelopeIdentity {

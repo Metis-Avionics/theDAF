@@ -81,14 +81,16 @@ impl BreakerConfig {
     /// validate` does, before any ladder exists). Debug-belt only — the
     /// release-build clamp keeps the type's invariant intact.
     pub fn from_validated(threshold: u8, probe_window_millis: u32) -> Self {
-        debug_assert!(
+        // Loud in every profile: silently clamping 0 to 1 would invent a
+        // policy the operator never stated. Callers whose gate did not
+        // validate must use `BreakerConfig::new`.
+        assert!(
             threshold >= 1 && probe_window_millis >= 1,
-            "the caller's policy gate validated both bounds"
+            "from_validated requires pre-validated non-zero bounds"
         );
         Self {
-            failure_threshold: NonZeroU8::new(threshold.max(1)).unwrap_or(NonZeroU8::MIN),
-            probe_window_millis: NonZeroU32::new(probe_window_millis.max(1))
-                .unwrap_or(NonZeroU32::MIN),
+            failure_threshold: NonZeroU8::new(threshold).unwrap_or(NonZeroU8::MIN),
+            probe_window_millis: NonZeroU32::new(probe_window_millis).unwrap_or(NonZeroU32::MIN),
         }
     }
 }
@@ -375,7 +377,12 @@ impl CircuitBreaker {
             !self.probe_out,
             "a resolution retracts the probe wherever it lands"
         );
-        self.consecutive_failures = 0;
+        // Only a probe verifies recovery. A claim admitted before the
+        // breaker opened, completing while Open, neither recovers nor
+        // cleans the count — a failing state never reports a clean count.
+        if self.state == BreakerState::Closed {
+            self.consecutive_failures = 0;
+        }
         None
     }
 
@@ -406,8 +413,8 @@ impl CircuitBreaker {
                 "the loud open leaves the rung open"
             );
             debug_assert!(
-                count >= u32::from(self.config.failure_threshold.get()),
-                "a threshold-crossing open carries the crossed count"
+                fell_forward || count >= u32::from(self.config.failure_threshold.get()),
+                "a loud open is a threshold crossing or a probe falling forward"
             );
             return Some(BreakerEvent::Opened {
                 at_millis: now_millis,

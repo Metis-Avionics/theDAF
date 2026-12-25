@@ -33,7 +33,9 @@ impl AdmissionMode {
             Self::Tenant if !subject.identity_id.is_empty() && !subject.tenant_id.is_empty() => {
                 Ok(())
             }
-            Self::GlobalAdmin if subject.is_global_admin => Ok(()),
+            Self::GlobalAdmin if subject.is_global_admin && !subject.identity_id.is_empty() => {
+                Ok(())
+            }
             Self::Authenticated => Err(DataAccessError::Authorization(
                 crate::AuthorizationError::new(format!(
                     "{resource} requires an authenticated subject"
@@ -47,6 +49,29 @@ impl AdmissionMode {
                     "{resource} requires global-admin authorization"
                 )),
             )),
+        }
+    }
+}
+
+impl AdmissionMode {
+    /// Strictness rank for duplicate-row resolution: when a policy table
+    /// repeats a resource, the STRICTEST row wins — a repeated weaker row
+    /// must never widen admission (fail-open by duplication).
+    pub(crate) const fn strictness(self) -> u8 {
+        match self {
+            Self::Public => 0,
+            Self::Authenticated => 1,
+            Self::Tenant => 2,
+            Self::GlobalAdmin => 3,
+        }
+    }
+
+    /// The stricter of two modes for the same resource/operation.
+    pub(crate) fn stricter(self, other: Self) -> Self {
+        if other.strictness() > self.strictness() {
+            other
+        } else {
+            self
         }
     }
 }

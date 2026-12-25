@@ -157,6 +157,14 @@ impl TokenBucket {
         now_ms: u64,
     ) -> Result<AcquireOutcome, BucketError> {
         let weight = u64::from(weight);
+        if weight == 0 {
+            // Zero weight never grants (limiter bypass by asking for
+            // nothing) and does not anchor a window.
+            return Ok(AcquireOutcome::Exhausted {
+                remaining: self.points.saturating_sub(self.consumed),
+                retry_after_ms: self.window_ms,
+            });
+        }
         if weight > self.points {
             debug_assert!(weight > self.points, "the overflow lane is loud-typed");
             return Err(BucketError::BucketOverflow {

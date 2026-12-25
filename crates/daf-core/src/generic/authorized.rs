@@ -21,18 +21,15 @@ where
 {
     /// Compose an adapter with its static policy.
     #[must_use]
-    pub const fn new(access: A) -> Self {
+    pub fn new(access: A) -> Self {
         Self {
             access,
             policy: StaticPolicyAuthorizer::new(),
         }
     }
 
-    /// The adapter behind the policy (diagnostics/testing only).
-    #[must_use]
-    pub const fn access(&self) -> &A {
-        &self.access
-    }
+    // No `access()` extraction: the adapter behind the policy must not
+    // be reachable ungated through the composed row (round-two sweep).
 }
 
 #[async_trait]
@@ -61,7 +58,7 @@ where
 
 /// Compose a policy around any [`DataAccess`].
 #[must_use]
-pub const fn with_policy<A, T>(access: A) -> PolicyAccess<A, T>
+pub fn with_policy<A, T>(access: A) -> PolicyAccess<A, T>
 where
     A: DataAccess,
     T: PolicyTable + 'static,

@@ -29,11 +29,41 @@ pub fn sealed_canonical_bytes(sealed: &SealedEntry) -> Vec<u8> {
     canon
 }
 
+/// The sealed record's unauthenticated metadata must carry the exact
+/// shape the sealer mints: the canonical signing bytes cover
+/// `kem_ct ‖ aead_ct ‖ key_id ‖ version` only, so `kem_suite`, `tenant`,
+/// `key` and `generation` are NOT signature-bound. A record claiming a
+/// foreign tenant/key/generation or an unknown suite is refused rather
+/// than trusted on the strength of a signature that never covered it.
+pub fn sealed_metadata_is_minted_shape(sealed: &SealedEntry) -> bool {
+    // The suite label is not in the canonical signing bytes, so the
+    // ciphertext length must agree with the claimed suite: relabelling
+    // a 1024 record as 768 (or truncating/extending the KEM ciphertext
+    // to shift the unframed canonical boundary) is unminted shape.
+    let kem_ciphertext_len = match sealed.kem_suite.as_str() {
+        "ml-kem-512" => 768,
+        "ml-kem-768" => 1088,
+        "ml-kem-1024" => 1568,
+        _ => return false,
+    };
+    sealed.kem_ciphertext.len() == kem_ciphertext_len
+        && sealed.aead_ciphertext.len() >= 16
+        && !sealed.key_id.is_empty()
+        && sealed.key_id.len() <= 512
+        && sealed.tenant.is_empty()
+        && sealed.key.is_empty()
+        && sealed.generation == 0
+        && sealed.aead_nonce.len() == 12
+}
+
 /// ML-DSA sign the canonical bytes of `sealed`.
 ///
 /// # Errors
 /// `PqcError::Sign` when ML-DSA signing fails.
 pub fn sign_sealed(keyring: &Keyring, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
+    if !sealed_metadata_is_minted_shape(sealed) || sealed.key_id != keyring.key_id() {
+        return Err(PqcError::Malformed);
+    }
     let signature = keyring.sign(&sealed_canonical_bytes(sealed))?;
     debug_assert!(
         !signature.is_empty(),
@@ -54,6 +84,15 @@ pub fn verify_sealed(
     signer_key_id: &str,
     signature: &[u8],
 ) -> Result<(), PqcError> {
+    // The signer named by the caller must be the signer named inside the
+    // signed bytes: verifying under key A a record that labels itself
+    // key B is an attribution confusion, refused before verification.
+    if signer_key_id.is_empty()
+        || signer_key_id != sealed.key_id
+        || !sealed_metadata_is_minted_shape(sealed)
+    {
+        return Err(PqcError::Verify);
+    }
     keyring.verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)?;
     debug_assert!(!signature.is_empty(), "a verified signature is never empty");
     Ok(())
@@ -78,7 +117,40 @@ pub fn sealed_to_json(sealed: &SealedEntry) -> Result<Vec<u8>, serde_json::Error
 /// # Errors
 /// `serde_json::Error` when the bytes are not a sealed record.
 pub fn sealed_from_json(bytes: &[u8]) -> Result<SealedEntry, serde_json::Error> {
-    let sealed = serde_json::from_slice(bytes)?;
+    // Unknown fields are refused: the record type is thesix's (no
+    // deny_unknown_fields there), so the exact key set is checked here
+    // before decoding — a smuggled extra field never rides along.
+    let value: serde_json::Value = serde_json::from_slice(bytes)?;
+    const SEALED_FIELDS: [&str; 9] = [
+        "kem_suite",
+        "key_id",
+        "version",
+        "kem_ciphertext",
+        "aead_nonce",
+        "aead_ciphertext",
+        "tenant",
+        "key",
+        "generation",
+    ];
+    fn invalid(msg: &str) -> serde_json::Error {
+        serde_json::Error::io(std::io::Error::new(std::io::ErrorKind::InvalidData, msg))
+    }
+    let object = value
+        .as_object()
+        .ok_or_else(|| invalid("sealed record is not a JSON object"))?;
+    if object.len() != SEALED_FIELDS.len()
+        || !SEALED_FIELDS
+            .iter()
+            .all(|field| object.contains_key(*field))
+    {
+        return Err(invalid(
+            "sealed record fields are not exactly the minted set",
+        ));
+    }
+    let sealed: SealedEntry = serde_json::from_value(value)?;
+    if !sealed_metadata_is_minted_shape(&sealed) {
+        return Err(invalid("sealed record metadata is not the minted shape"));
+    }
     debug_assert!(
         !bytes.is_empty(),
         "a record that decodes came from non-empty bytes"

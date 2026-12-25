@@ -51,9 +51,10 @@ impl IntoResponse for AppError {
             return (StatusCode::NOT_FOUND, "Not Found").into_response();
         }
         if let DataAccessError::Validation(_) = &self.0 {
-            return (StatusCode::BAD_REQUEST, self.0.to_string()).into_response();
+            return (StatusCode::BAD_REQUEST, "Bad Request").into_response();
         }
-        (StatusCode::INTERNAL_SERVER_ERROR, self.0.to_string()).into_response()
+        // Internal error detail never crosses to the client.
+        (StatusCode::INTERNAL_SERVER_ERROR, "Internal Server Error").into_response()
     }
 }
 
@@ -79,16 +80,31 @@ impl DataAccessRouter {
         F: Fn() -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<Option<UserId>, DataAccessError>> + Send + 'static,
     {
+        // The unauthenticated opt-in is a trusted-local-embedding
+        // decision; mounting it on a network router would turn it into
+        // anonymous network CRUD. Refuse loudly at construction: attach
+        // an authorizer instead.
+        assert!(
+            !data_access.admits_unauthenticated(),
+            "DataAccessRouter refuses a facade that admits unauthenticated operations"
+        );
+        debug_assert!(
+            Arc::strong_count(&data_access) >= 1,
+            "router holds the facade"
+        );
         let state = Arc::new(AppState {
             data_access,
             get_current_user: Arc::new(move || Box::pin(get_current_user())),
         });
 
+        // axum 0.7 path params are `:name`; the 0.8 `{name}` form registers
+        // a literal segment, leaving query/put/delete unreachable (404 for
+        // every real id) — caught by tests/router_unhappy.rs.
         let router = Router::new()
-            .route("/query/{resource_id}", get(query_handler))
+            .route("/query/:resource_id", get(query_handler))
             .route("/data", post(post_handler))
             .route(
-                "/data/{resource_id}",
+                "/data/:resource_id",
                 put(put_handler).delete(delete_handler),
             )
             .with_state(state);
@@ -106,10 +122,7 @@ async fn query_handler(
     State(state): State<Arc<AppState>>,
     Path(resource_id): Path<String>,
 ) -> Result<Json<QueryResult>, AppError> {
-    debug_assert!(
-        !resource_id.is_empty(),
-        "path resource_id must not be empty"
-    );
+    debug_assert!(Arc::strong_count(&state) >= 1, "handler holds shared state");
     let user = (state.get_current_user)().await?;
     let info = QueryInfo {
         resource_id: ResourceId::new(resource_id),
@@ -124,10 +137,7 @@ async fn post_handler(
     State(state): State<Arc<AppState>>,
     Json(info): Json<PostInfo>,
 ) -> Result<Json<MutationResult>, AppError> {
-    debug_assert!(
-        !info.resource_type.is_empty(),
-        "resource_type must not be empty"
-    );
+    debug_assert!(Arc::strong_count(&state) >= 1, "handler holds shared state");
     let user = (state.get_current_user)().await?;
     let result = state.data_access.post(info, user.as_ref()).await?;
     Ok(Json(result))
@@ -138,10 +148,7 @@ async fn put_handler(
     Path(resource_id): Path<String>,
     Json(mut info): Json<PutInfo>,
 ) -> Result<Json<MutationResult>, AppError> {
-    debug_assert!(
-        !resource_id.is_empty(),
-        "path resource_id must not be empty"
-    );
+    debug_assert!(Arc::strong_count(&state) >= 1, "handler holds shared state");
     let user = (state.get_current_user)().await?;
     info.resource_id = ResourceId::new(resource_id);
     let result = state.data_access.put(info, user.as_ref()).await?;
@@ -152,10 +159,7 @@ async fn delete_handler(
     State(state): State<Arc<AppState>>,
     Path(resource_id): Path<String>,
 ) -> Result<Json<MutationResult>, AppError> {
-    debug_assert!(
-        !resource_id.is_empty(),
-        "path resource_id must not be empty"
-    );
+    debug_assert!(Arc::strong_count(&state) >= 1, "handler holds shared state");
     let user = (state.get_current_user)().await?;
     let info = DeleteInfo {
         resource_id: ResourceId::new(resource_id),

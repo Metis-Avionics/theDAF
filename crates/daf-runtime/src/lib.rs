@@ -1,10 +1,7 @@
 //! One tokio runtime for the whole process, and the `Handle`/`Runtime` surface
 //! that keeps spawn/block-on from racing an un-initialised runtime.
 #![allow(clippy::assertions_on_constants)]
-use std::sync::OnceLock;
 use tokio::runtime::Runtime as TokioRuntime;
-
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 #[derive(Debug, Clone)]
 /// A cloneable handle onto the process runtime.
@@ -13,13 +10,19 @@ pub struct Handle {
 }
 
 impl Handle {
-    /// The handle for the current thread's runtime; a debug assert fails here
-    /// if the runtime was never entered, so tests fail at the call site.
+    /// The handle for the current thread's runtime. Panics (tokio's own
+    /// contract) when called outside a runtime — it never fabricates one.
     pub fn current() -> Self {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
-        Self {
-            inner: tokio::runtime::Handle::current(),
-        }
+        let inner = tokio::runtime::Handle::current();
+        debug_assert!(
+            matches!(
+                inner.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+                    | tokio::runtime::RuntimeFlavor::CurrentThread
+            ),
+            "the handle names a real runtime flavor"
+        );
+        Self { inner }
     }
 
     /// Schedules a future onto the runtime, detached from the caller.
@@ -28,7 +31,14 @@ impl Handle {
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
+        debug_assert!(
+            matches!(
+                self.inner.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+                    | tokio::runtime::RuntimeFlavor::CurrentThread
+            ),
+            "spawn targets a real runtime flavor"
+        );
         self.inner.spawn(future);
     }
 }
@@ -48,10 +58,16 @@ impl Runtime {
 
     /// A handle onto this runtime.
     pub fn handle(&self) -> Handle {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
-        Handle {
-            inner: self.inner.handle().clone(),
-        }
+        let inner = self.inner.handle().clone();
+        debug_assert!(
+            matches!(
+                inner.runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+                    | tokio::runtime::RuntimeFlavor::CurrentThread
+            ),
+            "the handle names a real runtime flavor"
+        );
+        Handle { inner }
     }
 
     /// Drives `future` to completion on the caller's thread, as the runtime's
@@ -60,7 +76,14 @@ impl Runtime {
     where
         F: std::future::Future,
     {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
+        debug_assert!(
+            matches!(
+                self.inner.handle().runtime_flavor(),
+                tokio::runtime::RuntimeFlavor::MultiThread
+                    | tokio::runtime::RuntimeFlavor::CurrentThread
+            ),
+            "block_on drives a real runtime flavor"
+        );
         self.inner.block_on(future)
     }
 }

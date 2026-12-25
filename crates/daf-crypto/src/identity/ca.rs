@@ -79,12 +79,15 @@ impl InternalCa {
         if cn.is_empty() {
             return Err(IdentityError::Issuance("empty common name"));
         }
-        let now = OffsetDateTime::now_utc();
-        let params = root_params(
-            &cn,
-            now.unix_timestamp() as u64,
-            now.unix_timestamp() as u64 + valid_secs,
-        )?;
+        if valid_secs == 0 {
+            return Err(IdentityError::Issuance("zero validity window"));
+        }
+        let now = u64::try_from(OffsetDateTime::now_utc().unix_timestamp())
+            .map_err(|_| IdentityError::Issuance("system clock before epoch"))?;
+        let not_after = now
+            .checked_add(valid_secs)
+            .ok_or(IdentityError::Issuance("validity window overflow"))?;
+        let params = root_params(&cn, now, not_after)?;
         let key = MlDsa65KeyPair::generate()?;
         // The root key reloads from its own serialization so the CA owns codec
         // round-tripped bytes rather than pre-serialization state.
@@ -122,7 +125,8 @@ impl InternalCa {
         if valid_secs == 0 {
             return Err(IdentityError::Issuance("zero validity window"));
         }
-        let not_before = OffsetDateTime::now_utc().unix_timestamp() as u64;
+        let not_before = u64::try_from(OffsetDateTime::now_utc().unix_timestamp())
+            .map_err(|_| IdentityError::Issuance("system clock before epoch"))?;
         let not_after = not_before
             .checked_add(valid_secs)
             .ok_or(IdentityError::Issuance("validity window overflow"))?;
@@ -334,6 +338,16 @@ pub fn verify_issued_by(
     }
     if leaf_tbs.issuer_encoded != ca_tbs.subject_encoded {
         return Err(IdentityError::IssuerSubjectMismatch);
+    }
+    // The issuer must actually be a CA: basicConstraints cA=TRUE and
+    // keyUsage keyCertSign. Without this, any leaf keypair could sign a
+    // forged leaf and present itself as the issuing authority.
+    if ca_tbs.is_ca != Some(true) || ca_tbs.key_cert_sign != Some(true) {
+        return Err(IdentityError::ChainSignatureMismatch);
+    }
+    // A leaf claiming CA status is not a fabric leaf.
+    if leaf_tbs.is_ca == Some(true) {
+        return Err(IdentityError::ChainSignatureMismatch);
     }
 
     let (ca_start, ca_end) = ca_tbs.validity;

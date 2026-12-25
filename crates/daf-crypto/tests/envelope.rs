@@ -95,9 +95,10 @@ fn keyring_round_trips_sign_verify_and_the_sealed_envelope() {
         keyring.verify_sealed(&sealed, "crypto-test", &sealed_tampered),
         Err(PqcError::Verify)
     ));
+    // Signer label != sealed label: attribution mismatch, refused.
     assert!(matches!(
         keyring.verify_sealed(&sealed, "other-key", &sealed_signature),
-        Err(PqcError::UnknownKey)
+        Err(PqcError::Verify)
     ));
 
     // seal_self / open_self round trip; opening refuses a tampered envelope.
@@ -125,7 +126,7 @@ fn envelope_free_functions_match_the_handle_methods() {
     ));
     assert!(matches!(
         verify_sealed(&keyring, &sealed, "unknown", &signature),
-        Err(PqcError::UnknownKey)
+        Err(PqcError::Verify)
     ));
 }
 
@@ -189,4 +190,153 @@ fn sign_entry_then_verify_entry_round_trips_and_fails_closed() {
     let mut tampered = entry.clone();
     tampered.payload[0] ^= 0xff;
     assert!(verify_entry(&keyring, &tampered).is_err());
+}
+
+// ── unhappy path: every sealed/signed field tamper fails closed ─────────────
+
+#[test]
+fn ml_kem_ciphertext_and_nonce_tamper_fail_closed() {
+    let keyring = DafKeyring::generate("kem-tamper").unwrap();
+    let sealed = keyring.seal_self(b"kem payload").unwrap();
+
+    let mut kem_tampered = sealed.clone();
+    kem_tampered.kem_ciphertext[0] ^= 0xff;
+    assert!(
+        keyring.open_self(&kem_tampered).is_err(),
+        "ML-KEM ciphertext tamper must not open"
+    );
+
+    let mut nonce_tampered = sealed.clone();
+    nonce_tampered.aead_nonce[0] ^= 0xff;
+    assert!(
+        matches!(keyring.open_self(&nonce_tampered), Err(PqcError::Aead)),
+        "AEAD nonce tamper"
+    );
+
+    let mut truncated_kem = sealed.clone();
+    truncated_kem.kem_ciphertext.truncate(16);
+    assert!(
+        keyring.open_self(&truncated_kem).is_err(),
+        "truncated ML-KEM ciphertext"
+    );
+
+    let mut empty_aead = sealed;
+    empty_aead.aead_ciphertext.clear();
+    assert!(
+        keyring.open_self(&empty_aead).is_err(),
+        "empty AEAD ciphertext"
+    );
+}
+
+#[test]
+fn signed_entry_every_field_tamper_fails_closed() {
+    let keyring = Keyring::generate("entry-tamper").unwrap();
+    let foreign = Keyring::generate("entry-foreign").unwrap();
+    let entry = sign_entry(
+        &keyring,
+        b"payload".to_vec(),
+        b"key".to_vec(),
+        3,
+        "tenant".to_string(),
+    )
+    .unwrap();
+    verify_entry(&keyring, &entry).unwrap();
+
+    let mut by_tenant = entry.clone();
+    by_tenant.tenant = "other-tenant".to_string();
+    assert!(verify_entry(&keyring, &by_tenant).is_err(), "tenant tamper");
+
+    let mut by_generation = entry.clone();
+    by_generation.generation = 99;
+    assert!(
+        verify_entry(&keyring, &by_generation).is_err(),
+        "generation tamper (a replayed stale entry cannot be re-stamped)"
+    );
+
+    let mut by_key = entry.clone();
+    by_key.key = b"other-key".to_vec();
+    assert!(verify_entry(&keyring, &by_key).is_err(), "key tamper");
+
+    let mut by_signature = entry.clone();
+    by_signature.signature[0] ^= 0xff;
+    assert!(
+        verify_entry(&keyring, &by_signature).is_err(),
+        "signature tamper"
+    );
+
+    let mut truncated_signature = entry.clone();
+    truncated_signature.signature.truncate(8);
+    assert!(
+        verify_entry(&keyring, &truncated_signature).is_err(),
+        "truncated signature"
+    );
+
+    let mut empty_signature = entry.clone();
+    empty_signature.signature.clear();
+    assert!(
+        verify_entry(&keyring, &empty_signature).is_err(),
+        "empty signature (unsigned entry)"
+    );
+
+    assert!(
+        verify_entry(&foreign, &entry).is_err(),
+        "foreign keyring cannot verify another node's entry"
+    );
+}
+
+#[test]
+fn ml_dsa_empty_and_truncated_signatures_are_rejected() {
+    let keyring = DafKeyring::generate("sig-shapes").unwrap();
+    let signature = keyring.sign(b"message").unwrap();
+    assert!(keyring.verify(b"message", &[]).is_err(), "empty signature");
+    assert!(
+        keyring.verify(b"message", &signature[..8]).is_err(),
+        "truncated signature"
+    );
+    let mut extended = signature.clone();
+    extended.push(0);
+    assert!(
+        keyring.verify(b"message", &extended).is_err(),
+        "extended signature"
+    );
+    assert!(
+        keyring.verify(b"", &signature).is_err(),
+        "signature does not transfer to another message"
+    );
+}
+
+// ── bounded fuzz: arbitrary bytes at the codecs never panic ─────────────────
+
+mod prop_unhappy {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        #[test]
+        fn arbitrary_bytes_never_panic_the_sealed_json_codec(
+            bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+        ) {
+            // Either a typed decode refusal, or (astronomically unlikely for
+            // random bytes) a record that still cannot open under a fresh
+            // keyring. A panic is the only failure mode that matters here.
+            if let Ok(record) = sealed_from_json(&bytes) {
+                let keyring = DafKeyring::generate("fuzz-open").unwrap();
+                prop_assert!(keyring.open_self(&record).is_err());
+            }
+        }
+
+        #[test]
+        fn arbitrary_bytes_never_panic_the_identity_codecs(
+            bytes in proptest::collection::vec(any::<u8>(), 0..1024),
+            text in ".{0,256}",
+        ) {
+            // DER, PKCS8 and PEM-bundle decoders: typed refusal, never panic.
+            let _ = daf_crypto::MlDsa65Certificate::from_der(bytes.clone());
+            let _ = daf_crypto::MlDsa65KeyPair::from_pkcs8_der(&bytes);
+            let _ = daf_crypto::IdentityMaterial::from_pem_bundle(&text);
+            let _ = daf_crypto::MlDsa65Certificate::from_pem(&text);
+        }
+    }
 }

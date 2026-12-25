@@ -19,4 +19,7 @@ pub use authorized::PolicyAccess;
 pub use authorizer::{PolicyTable, SignedPolicyAuthorizer, StaticPolicyAuthorizer};
 pub use contracts::{MutationDomain, QueryDomain};
 pub use policy::{AdmissionMode, ResourcePolicy};
-pub use types::{MutationContext, MutationInfo, QueryInfo, SignedSubject, Subject};
+pub use types::{
+    MutationContext, MutationInfo, QueryInfo, SIGNED_SUBJECT_MAX_WINDOW_SECS, SignedSubject,
+    Subject,
+};

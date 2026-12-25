@@ -49,7 +49,7 @@ impl From<ErrResponse> for OkResponse {
 }
 
 #[derive(serde::Deserialize)]
-#[serde(tag = "op")]
+#[serde(tag = "op", deny_unknown_fields)]
 enum Command {
     #[serde(rename = "post")]
     Post {
@@ -83,7 +83,10 @@ impl ParityState {
         )]);
         let repo: Arc<dyn daf_core::Repository<JsonValue>> = Arc::new(MemoryRepository::new());
         let cache = native_cache();
-        let daf = DataAccess::new(repo.clone(), cache, Some(algorithms), None);
+        // Local parity harness: trusted in-process embedding, named explicitly.
+        let daf = DataAccess::new(repo.clone(), cache, Some(algorithms), None)
+            .allow_unauthenticated()
+            .allow_unsigned_cache();
         Self { daf }
     }
 
@@ -266,8 +269,9 @@ fn main() {
                     cache_hit: None,
                 };
                 let json = serde_json::to_string(&response).unwrap();
-                writeln!(stdout, "{json}").ok();
-                stdout.flush().ok();
+                if writeln!(stdout, "{json}").is_err() || stdout.flush().is_err() {
+                    break;
+                }
                 continue;
             }
         };
@@ -275,7 +279,8 @@ fn main() {
             .expect("failed to create tokio runtime")
             .block_on(state.execute(cmd));
         let json = serde_json::to_string(&result).unwrap();
-        writeln!(stdout, "{json}").ok();
-        stdout.flush().ok();
+        if writeln!(stdout, "{json}").is_err() || stdout.flush().is_err() {
+            break;
+        }
     }
 }

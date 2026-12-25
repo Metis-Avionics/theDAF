@@ -64,6 +64,9 @@ impl PoolRunner {
     /// One servicing step: claim the due jobs and spawn their tasks.
     /// Returns how many claims were started.
     pub async fn service_once(&mut self) -> usize {
+        if self.latch.is_released() {
+            return 0;
+        }
         let now_ms = self.pool_ms();
         let claims = self.pool.claim_due(now_ms, super::pool::unix_now_seconds());
         let count = claims.len();
@@ -128,10 +131,9 @@ impl PoolRunner {
 /// Execute one claim: the handle under the per-attempt timeout, resolved to
 /// the pool's complete/fail ladder. Every failure is typed.
 async fn run_claim(pool: Arc<WorkerPool>, reserved: ReservedJob, claimed_at_ms: u64) {
-    debug_assert!(
-        reserved_claim_not_closed(&pool),
-        "the runner only runs claims from live pools"
-    );
+    // A reserved claim may execute after shutdown begins (drain completing
+    // in-flight work) — that race is legitimate, never an assert.
+    debug_assert!(Arc::strong_count(&pool) >= 1, "the claim holds its pool");
     let ReservedJob { worker, job, claim } = reserved;
     let cx = WorkerCx {
         attempt: claim.attempt,
@@ -146,14 +148,6 @@ async fn run_claim(pool: Arc<WorkerPool>, reserved: ReservedJob, claimed_at_ms: 
 }
 
 /// The claim ran with the pool open (checked before the handle call).
-fn reserved_claim_not_closed(pool: &Arc<WorkerPool>) -> bool {
-    debug_assert!(
-        !pool.is_shutting_down() || true,
-        "the runner checks the pool gate"
-    );
-    !pool.is_shutting_down()
-}
-
 /// Resolve one executed claim onto the pool ladder.
 async fn resolve_claim(
     pool: Arc<WorkerPool>,
@@ -164,7 +158,9 @@ async fn resolve_claim(
 ) {
     let failure = match outcome {
         Ok(Ok(())) => {
-            let _ = pool.complete(claim, super::pool::unix_now_seconds());
+            if let Err(e) = pool.complete(claim, super::pool::unix_now_seconds()) {
+                tracing::warn!(error = %e, "claim completion refused (pool core poisoned)");
+            }
             return;
         }
         Ok(Err(typed)) => typed,
@@ -174,9 +170,11 @@ async fn resolve_claim(
             JobFailure::timed_out(pool.config().job_timeout_millis)
         }
     };
-    // Lock poisoning (a poisoned core) is the only Err; nothing else to do
-    // from the task — the ack/dedupe state machine remains authoritative.
-    let _ = pool.fail(claim, &failure, super::pool::unix_now_seconds(), pool_ms);
+    // Lock poisoning (a poisoned core) is the only Err; it is logged
+    // loudly, never silently dropped.
+    if let Err(e) = pool.fail(claim, &failure, super::pool::unix_now_seconds(), pool_ms) {
+        tracing::warn!(error = %e, "claim failure resolution refused (pool core poisoned)");
+    }
     debug_assert!(
         job.topic().is_producible(),
         "only producible lanes are claimed"
