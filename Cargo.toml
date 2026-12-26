@@ -7,6 +7,7 @@ members = [
     "crates/daf-core",
     "crates/daf-crypto",
     "crates/daf-six",
+    "crates/daf-medallion",
     "crates/daf-application",
     "crates/daf-repository",
     "crates/daf-algorithms",
@@ -32,7 +33,7 @@ missing_docs = "warn"
 unsafe_code = "forbid"
 
 [workspace.package]
-version = "0.3.4"
+version = "1.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Metis-Avionics/theDAF"
@@ -133,15 +134,16 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 # publish timer failed its tick on the same. `version = "0.3.5"` (a caret
 # range) keeps the workspace-internal pairing exact and lets the published
 # manifests still resolve any 0.3.x peer.
-daf-resilience = { path = "crates/daf-resilience", version = "0.1.0" }
-daf-crypto = { path = "crates/daf-crypto", version = "0.3.5" }
-daf-core = { path = "crates/daf-core", version = "0.3.5" }
-daf-six = { path = "crates/daf-six", version = "0.3.4" }
-daf-repository = { path = "crates/daf-repository", version = "0.3.4" }
-daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.4" }
-daf-runtime = { path = "crates/daf-runtime", version = "0.3.4" }
-daf-messaging = { path = "crates/daf-messaging", version = "0.3.4" }
-daf-application = { path = "crates/daf-application", version = "0.3.4" }
-daf-http = { path = "crates/daf-http", version = "0.3.4" }
-daf-ffi = { path = "crates/daf-ffi", version = "0.3.4" }
-daf-agents = { path = "crates/daf-agents", version = "0.1.0" }
+daf-resilience = { path = "crates/daf-resilience", version = "1.0.0" }
+daf-crypto = { path = "crates/daf-crypto", version = "1.0.0" }
+daf-core = { path = "crates/daf-core", version = "1.0.0" }
+daf-six = { path = "crates/daf-six", version = "1.0.0" }
+daf-medallion = { path = "crates/daf-medallion", version = "1.0.0" }
+daf-repository = { path = "crates/daf-repository", version = "1.0.0" }
+daf-algorithms = { path = "crates/daf-algorithms", version = "1.0.0" }
+daf-runtime = { path = "crates/daf-runtime", version = "1.0.0" }
+daf-messaging = { path = "crates/daf-messaging", version = "1.0.0" }
+daf-application = { path = "crates/daf-application", version = "1.0.0" }
+daf-http = { path = "crates/daf-http", version = "1.0.0" }
+daf-ffi = { path = "crates/daf-ffi", version = "1.0.0" }
+daf-agents = { path = "crates/daf-agents", version = "1.0.0" }

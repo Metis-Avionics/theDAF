@@ -99,7 +99,13 @@ pub fn subject_json_key<T: serde::Serialize>(subject: &Subject, input: &T) -> St
         std::mem::size_of::<u32>() == 4,
         "SHA-256 word size is 32-bit"
     );
-    let encoded = serde_json::to_vec(input).unwrap_or_default();
+    // A serialization failure must never collapse distinct inputs onto
+    // one subject-scoped key (idempotency replay of the wrong result):
+    // refuse loudly instead of hashing an empty encoding.
+    let encoded = match serde_json::to_vec(input) {
+        Ok(bytes) => bytes,
+        Err(error) => panic!("subject_json_key input must serialize: {error}"),
+    };
     let mut hasher = ::sha2::Sha256::new();
     hasher.update(subject.identity_id.as_bytes());
     hasher.update([0]);
@@ -263,6 +269,11 @@ where
         if let Some(idem) = self.idempotency.as_ref()
             && let Some(key) = self.domain.idempotency_key(subject, &input)
         {
+            // Namespace by resource: two domains deriving the same key
+            // (same subject + input shape) must never replay each
+            // other's result from a shared store. JSON framing keeps
+            // the resource/key boundary unambiguous.
+            let key = serde_json::json!([M::RESOURCE, key]).to_string();
             if let Some(replayed) = idem.replay(&key).await? {
                 return Ok(replayed);
             }
@@ -299,19 +310,19 @@ pub struct DomainDataAccess {
 }
 
 impl DomainDataAccess {
-    /// Compose rows; later duplicate rows must not happen.
+    /// Compose rows. Panics on an empty or duplicate resource name in
+    /// every profile: first-wins row resolution would silently shadow
+    /// the later row (allowlist confusion), exactly like duplicate tool
+    /// registration in daf-agents.
     #[must_use]
     pub fn new(rows: std::vec::Vec<(&'static str, Arc<dyn DataAccess>)>) -> Self {
-        debug_assert!(
-            !rows.iter().any(|(resource, _)| resource.is_empty()),
-            "registry resources must be named"
-        );
         for (index, resource) in rows.iter().map(|(resource, _)| *resource).enumerate() {
-            debug_assert!(
+            assert!(!resource.is_empty(), "registry resources must be named");
+            assert!(
                 rows[index + 1..]
                     .iter()
                     .all(|(other, _)| *other != resource),
-                "duplicate resource row"
+                "duplicate resource row: {resource}"
             );
         }
         Self { rows }

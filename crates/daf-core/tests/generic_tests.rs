@@ -352,16 +352,19 @@ fn signed_subject_verifies_ml_dsa_before_tenant_use() {
 
     let keyring = thesix::crypto::Keyring::generate("subject-test").unwrap();
     let subject = Subject::new("caller", "tenant-a");
-    let signed = SignedSubject::sign(&keyring, subject).unwrap();
-    assert_eq!(signed.verify(&keyring).unwrap().tenant_id, "tenant-a");
+    let signed = SignedSubject::sign(&keyring, subject, 2_000, [7; 16]).unwrap();
+    assert_eq!(
+        signed.verify(&keyring, 1_000).unwrap().tenant_id,
+        "tenant-a"
+    );
 
     let mut tampered_tenant = signed.clone();
     tampered_tenant.subject.tenant_id = "tenant-b".to_string();
-    assert!(tampered_tenant.verify(&keyring).is_err());
+    assert!(tampered_tenant.verify(&keyring, 1_000).is_err());
 
     let mut tampered_payload = signed.clone();
     tampered_payload.signed.payload[0] ^= 0xff;
-    assert!(tampered_payload.verify(&keyring).is_err());
+    assert!(tampered_payload.verify(&keyring, 1_000).is_err());
 }
 
 #[tokio::test]
@@ -377,7 +380,17 @@ async fn signed_policy_authorizer_fails_closed_on_tenant_tamper() {
 
     let keyring = std::sync::Arc::new(thesix::crypto::Keyring::generate("policy-test").unwrap());
     let authorizer = SignedPolicyAuthorizer::<TenantPolicy>::new(keyring.clone());
-    let signed = SignedSubject::sign(&keyring, Subject::new("caller", "tenant-a")).unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let signed = SignedSubject::sign(
+        &keyring,
+        Subject::new("caller", "tenant-a"),
+        now + 600,
+        [9; 16],
+    )
+    .unwrap();
 
     Authorizer::authorize(
         &authorizer,
@@ -402,15 +415,21 @@ async fn signed_policy_authorizer_fails_closed_on_tenant_tamper() {
     assert!(err.is_err(), "tenant tamper must fail closed");
 
     let static_authorizer = StaticPolicyAuthorizer::<TenantPolicy>::with_keyring(keyring.clone());
-    let signed = SignedSubject::sign(&keyring, Subject::new("caller", "tenant-a")).unwrap();
+    let signed = SignedSubject::sign(
+        &keyring,
+        Subject::new("caller", "tenant-a"),
+        2_000,
+        [11; 16],
+    )
+    .unwrap();
     static_authorizer
-        .authorize_query_signed(&signed, "echo")
+        .authorize_query_signed(&signed, "echo", 1_000)
         .unwrap();
     let mut tampered = signed;
     tampered.subject.tenant_id = "tenant-b".to_string();
     assert!(
         static_authorizer
-            .authorize_query_signed(&tampered, "echo")
+            .authorize_query_signed(&tampered, "echo", 1_000)
             .is_err()
     );
 }

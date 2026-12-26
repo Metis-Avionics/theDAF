@@ -30,6 +30,10 @@ pub enum KeyringGenerateError {
     #[error("key_id contains an interior NUL")]
     /// A `key_id` with a NUL cannot be a C-friendly FFI handle name.
     InteriorNul,
+    #[error("key_id must be non-empty and at most 512 bytes")]
+    /// An empty or oversized `key_id` names nobody (or breaks every
+    /// downstream bound that assumes the 512-byte cap).
+    BadKeyId,
 }
 
 // No secret Debug: the handle's public identity is `key_id` + `version`;
@@ -52,6 +56,9 @@ impl DafKeyring {
     /// the handle's NUL-terminated identity slot.
     pub fn generate(key_id: impl Into<String>) -> Result<Self, KeyringGenerateError> {
         let key_id = key_id.into();
+        if key_id.is_empty() || key_id.len() > 512 {
+            return Err(KeyringGenerateError::BadKeyId);
+        }
         let inner =
             Keyring::generate(key_id.clone()).map_err(|_| KeyringGenerateError::Generate)?;
         let key_id = CString::new(key_id).map_err(|_| KeyringGenerateError::InteriorNul)?;
@@ -156,6 +163,13 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::InvalidKey` / `PqcError::Aead`.
     pub fn open_self(&self, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
+        // The label names the SENDER (seal_to convention), so it is not
+        // compared to this keyring: the AEAD open is the authority on
+        // whether the record was sealed to this key. Unminted metadata
+        // (foreign tenant/key/generation, unknown suite) is refused.
+        if !crate::envelope::sealed_metadata_is_minted_shape(sealed) {
+            return Err(PqcError::Verify);
+        }
         let plaintext = self.inner.open(sealed)?;
         debug_assert!(
             !sealed.aead_ciphertext.is_empty(),
@@ -201,6 +215,11 @@ impl DafKeyring {
     /// # Errors
     /// `PqcError::Sign`.
     pub fn sign_sealed(&self, sealed: &SealedEntry) -> Result<Vec<u8>, PqcError> {
+        if sealed.key_id != self.inner.key_id()
+            || !crate::envelope::sealed_metadata_is_minted_shape(sealed)
+        {
+            return Err(PqcError::Malformed);
+        }
         let signature = self.sign(&sealed_canonical_bytes(sealed))?;
         debug_assert!(
             !signature.is_empty(),
@@ -220,6 +239,12 @@ impl DafKeyring {
         signer_key_id: &str,
         signature: &[u8],
     ) -> Result<(), PqcError> {
+        if signer_key_id.is_empty()
+            || signer_key_id != sealed.key_id
+            || !crate::envelope::sealed_metadata_is_minted_shape(sealed)
+        {
+            return Err(PqcError::Verify);
+        }
         self.inner
             .verify_trusted(signer_key_id, &sealed_canonical_bytes(sealed), signature)?;
         debug_assert!(!signature.is_empty(), "a verified signature is never empty");

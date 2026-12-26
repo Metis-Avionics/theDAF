@@ -56,7 +56,9 @@ impl RigToolName for LookupTool {
 
 async fn application_with_probe() -> (Arc<DataAccess>, String) {
     let repo: Arc<dyn Repository<JsonValue>> = Arc::new(MemoryRepository::new());
-    let daf = DataAccess::new(repo, native_cache(), None, None);
+    let daf = DataAccess::new(repo, native_cache(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
     let post = daf
         .post(
             PostInfo {
@@ -204,4 +206,99 @@ async fn rig_bridge_rejects_the_same_way_the_agent_does() {
     );
     let err = refusing.call(&mut context, json!({})).await.unwrap_err();
     assert!(matches!(err, ToolError::Invalid { tool, .. } if tool == "refusing"));
+}
+
+// ── unhappy path: registry collisions, malformed input, non-object args ─────
+
+#[tokio::test]
+#[should_panic(expected = "tool names must not collide")]
+async fn duplicate_tool_registration_is_refused_not_shadowed() {
+    // Two tools with one name: the second must never silently shadow the
+    // first (allowlist confusion). Build refuses loudly in every profile.
+    let _agent = Agent::builder("plumbing")
+        .tool(NoopTool)
+        .tool(NoopTool)
+        .build();
+}
+
+#[tokio::test]
+async fn empty_and_case_shifted_tool_names_are_unknown() {
+    let agent = Agent::builder("plumbing").tool(NoopTool).build();
+    for name in ["", "Noop", "noop ", " noop", "noop\u{0}"] {
+        let err = agent.run(name, &json!({}), &subject()).await.unwrap_err();
+        assert!(
+            matches!(err, ToolError::Unknown { .. }),
+            "tool name {name:?} must not dispatch"
+        );
+    }
+}
+
+#[tokio::test]
+async fn malformed_tool_input_is_a_typed_refusal() {
+    let agent = Agent::builder("plumbing").tool(LookupTool).build();
+    for input in [
+        json!({}),
+        json!({"resource": 7}),
+        json!([]),
+        json!(null),
+        json!("x"),
+    ] {
+        let err = agent.run("lookup", &input, &subject()).await.unwrap_err();
+        assert!(
+            matches!(err, ToolError::Invalid { ref tool, .. } if tool == "lookup"),
+            "input {input} refused typed, got {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn non_object_arguments_are_refused_on_the_application_leg() {
+    let (daf, _resource) = application_with_probe().await;
+    let access = ToolAccess::new(AccessSource::Application(daf));
+    for (label, result) in [
+        (
+            "query array filters",
+            access.query("widget", Some(json!([1])), &subject()).await,
+        ),
+        (
+            "post array",
+            access.post("widget", json!([1]), &subject()).await,
+        ),
+        (
+            "post string",
+            access.post("widget", json!("x"), &subject()).await,
+        ),
+        (
+            "put null",
+            access.put("widget", json!(null), &subject()).await,
+        ),
+        (
+            "put number",
+            access.put("widget", json!(7), &subject()).await,
+        ),
+    ] {
+        assert!(
+            matches!(result, Err(ToolError::NotAnObject { .. })),
+            "{label}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_subject_without_tenant_meets_the_policy_boundary() {
+    // The generic leg denies by resource for an unscoped subject: an empty
+    // identity/tenant pair is not a skeleton key.
+    let agent = Agent::builder("plumbing").tool(LookupTool).build();
+    let err = agent
+        .run(
+            "lookup",
+            &json!({ "resource": "widget" }),
+            &Subject::default(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ToolError::Access(_)),
+        "unscoped subject denied: {err:?}"
+    );
 }

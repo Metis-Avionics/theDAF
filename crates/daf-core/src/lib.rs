@@ -57,11 +57,11 @@ impl fmt::Display for ResourceId {
 pub struct UserId(pub String);
 
 impl UserId {
-    /// Wraps a user id; debug-asserts non-empty (an empty id would authorize
-    /// an unnamed principal against every boundary check).
+    /// Wraps a user id; panics on empty in every profile (an empty id
+    /// would authorize an unnamed principal against every boundary check).
     pub fn new(s: impl Into<String>) -> Self {
         let inner = s.into();
-        debug_assert!(!inner.is_empty(), "UserId must not be empty");
+        assert!(!inner.is_empty(), "UserId must not be empty");
         Self(inner)
     }
 }
@@ -207,6 +207,7 @@ impl InternalError {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// A resource query: which instance, what filters, and whether an algorithm
 /// may compute the projection.
 pub struct QueryInfo {
@@ -219,6 +220,7 @@ pub struct QueryInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// A creation request: the type to instantiate and its content.
 pub struct PostInfo {
     /// The resource type being created (the repository names it).
@@ -228,6 +230,7 @@ pub struct PostInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// A replacement request: which instance and its new content.
 pub struct PutInfo {
     /// The instance being replaced.
@@ -237,6 +240,7 @@ pub struct PutInfo {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 /// A deletion request.
 pub struct DeleteInfo {
     /// The instance to delete.
@@ -375,7 +379,6 @@ impl Generation {
     /// Returns the wrapped variant for any finite counter; the counter
     /// saturates at `u64::MAX` on advance rather than overflowing.
     pub fn valid(counter: u64) -> Self {
-        debug_assert!(counter < u64::MAX, "counter must leave headroom to advance");
         // Wrap-identity contract (pinned here, not by calling as_u64 — an
         // accessors' assert must not recurse through the constructor): the
         // thesix newtype must preserve the counter it is given, so a thesix
@@ -412,10 +415,11 @@ impl Generation {
     pub fn advance(self) -> Self {
         match self {
             Generation::Missing => Generation::valid(1),
-            Generation::Valid(n) => {
-                debug_assert!(n.0 < u64::MAX, "Valid(n) -> Valid(n+1) overflow guard");
-                Generation::valid(n.0 + 1)
-            }
+            // Saturating, never wrapping or panicking: at the cap the
+            // counter stays at u64::MAX and the application layer refuses
+            // further mutation rather than serving a stale projection
+            // whose generation compares equal forever.
+            Generation::Valid(n) => Generation::valid(n.0.saturating_add(1)),
         }
     }
 }
@@ -613,10 +617,19 @@ pub trait DafCacheExt {
     async fn daf_generation(&self, key: &str) -> Result<Generation, CacheError>;
 }
 
+fn require_cache_key(key: &str) -> Result<(), CacheError> {
+    // An empty key is caller input, refused typed in every profile:
+    // every empty-key caller would otherwise share one projection slot.
+    if key.is_empty() {
+        return Err(CacheError::new("cache key must not be empty"));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl DafCacheExt for DafCache {
     async fn daf_get(&self, key: &str) -> Result<Option<DafCacheValue>, CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         match self.get(&key.to_string(), &ctx).await {
             Ok(v) => Ok(v),
@@ -625,28 +638,28 @@ impl DafCacheExt for DafCache {
         }
     }
     async fn daf_set(&self, key: &str, value: DafCacheValue) -> Result<(), CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         self.set(&key.to_string(), value, &ctx)
             .await
             .map_err(Into::into)
     }
     async fn daf_remove(&self, key: &str) -> Result<(), CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         self.remove(&key.to_string(), &ctx)
             .await
             .map_err(Into::into)
     }
     async fn daf_invalidate(&self, key: &str) -> Result<(), CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         self.invalidate(&key.to_string(), &ctx)
             .await
             .map_err(Into::into)
     }
     async fn daf_bump_generation(&self, key: &str) -> Result<Generation, CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         let g = self
             .bump_generation(&key.to_string(), &ctx)
@@ -655,7 +668,7 @@ impl DafCacheExt for DafCache {
         Ok(Generation::Valid(g))
     }
     async fn daf_generation(&self, key: &str) -> Result<Generation, CacheError> {
-        debug_assert!(!key.is_empty(), "cache key must not be empty");
+        require_cache_key(key)?;
         let ctx = cache_context();
         let g = self
             .generation(&key.to_string(), &ctx)
@@ -675,6 +688,8 @@ pub struct MokaCache<V> {
     inner: moka::sync::Cache<Vec<u8>, V>,
     tier: thesix::TierId,
     capacity: Option<usize>,
+    /// Consecutive failed operations, for honest `health()` reporting.
+    failures: std::sync::atomic::AtomicU64,
 }
 
 impl<V> MokaCache<V>
@@ -682,12 +697,18 @@ where
     V: Clone + Send + Sync + 'static + thesix::IntegrityCheck,
 {
     /// A Moka tier capped at `max_capacity` entries, reporting as L1.
+    /// Panics on a zero or unrepresentable capacity in every profile: a
+    /// silently-unbounded (or empty) tier is a policy the caller never
+    /// stated.
     pub fn new(max_capacity: u64) -> Self {
-        debug_assert!(max_capacity != u64::MAX, "capacity must not be u64::MAX");
+        assert!(max_capacity >= 1, "Moka capacity must be at least 1");
+        let capacity = usize::try_from(max_capacity)
+            .unwrap_or_else(|_| panic!("Moka capacity {max_capacity} exceeds usize"));
         Self {
             inner: moka::sync::Cache::new(max_capacity),
             tier: thesix::TierId::L1,
-            capacity: usize::try_from(max_capacity).ok(),
+            capacity: Some(capacity),
+            failures: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -721,10 +742,16 @@ where
         self.capacity
     }
     fn health(&self) -> thesix::TierHealth {
-        let h = thesix::TierHealth::default();
-        assert!(h.consecutive_failures == 0);
-        assert!(h.health_score >= 0.0);
-        h
+        // Honest health: an in-memory tier that has never failed is
+        // healthy; recorded failures degrade the score. Never a
+        // fabricated default.
+        let failures = self.failures.load(std::sync::atomic::Ordering::SeqCst);
+        thesix::TierHealth {
+            consecutive_failures: failures,
+            last_failure_timestamp: None,
+            health_score: if failures == 0 { 1.0 } else { 0.0 },
+            availability: if failures == 0 { 1.0 } else { 0.0 },
+        }
     }
 
     async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
@@ -763,6 +790,22 @@ pub struct PostgresCache<V> {
     table: String,
     tier: thesix::TierId,
     _marker: std::marker::PhantomData<V>,
+    /// Consecutive failed operations, for honest `health()` reporting.
+    failures: std::sync::atomic::AtomicU64,
+}
+
+/// A Postgres table identifier safe to interpolate quoted: ASCII
+/// `[A-Za-z_][A-Za-z0-9_]*`, bounded. Anything else (embedded quote,
+/// semicolon, whitespace, empty) is refused before any SQL is built —
+/// the table name is the one interpolated fragment in this tier.
+fn valid_table_identifier(table: &str) -> bool {
+    !table.is_empty()
+        && table.len() <= 63
+        && table
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && table.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 impl<V> PostgresCache<V>
@@ -778,8 +821,11 @@ where
         table: impl Into<String>,
     ) -> Result<Self, thesix::CacheError> {
         let table = table.into();
-        debug_assert!(!table.is_empty(), "table");
-        // `table` caller-provided; use quoted identifier. Create if absent.
+        if !valid_table_identifier(&table) {
+            return Err(thesix::CacheError::TierUnavailable);
+        }
+        // `table` caller-provided but identifier-validated above; quoted
+        // in every statement. Create if absent.
         let create = format!(
             "CREATE TABLE IF NOT EXISTS \"{table}\" (key BYTEA PRIMARY KEY, value BYTEA NOT NULL)"
         );
@@ -792,7 +838,21 @@ where
             table,
             tier: thesix::TierId::L3,
             _marker: std::marker::PhantomData,
+            failures: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// Record one operation outcome for `health()`: success clears the
+    /// consecutive-failure count, failure increments it.
+    fn record<T>(&self, outcome: Result<T, thesix::CacheError>) -> Result<T, thesix::CacheError> {
+        match &outcome {
+            Ok(_) => self.failures.store(0, std::sync::atomic::Ordering::SeqCst),
+            Err(_) => {
+                self.failures
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        outcome
     }
 }
 
@@ -825,22 +885,29 @@ where
         None
     }
     fn health(&self) -> thesix::TierHealth {
-        let h = thesix::TierHealth::default();
-        assert!(h.consecutive_failures == 0);
-        assert!(h.health_score >= 0.0);
-        h
+        // Honest health from recorded operation outcomes: a tier whose
+        // statements are failing reports degraded, never a fabricated
+        // healthy default while Postgres is down.
+        let failures = self.failures.load(std::sync::atomic::Ordering::SeqCst);
+        thesix::TierHealth {
+            consecutive_failures: failures,
+            last_failure_timestamp: None,
+            health_score: if failures == 0 { 1.0 } else { 0.0 },
+            availability: if failures == 0 { 1.0 } else { 0.0 },
+        }
     }
 
     async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
         let sql = format!("SELECT value FROM \"{}\" WHERE key = $1", self.table);
-        let row: Option<(Vec<u8>,)> = sqlx::query_as(&sql)
+        let row: Result<Option<(Vec<u8>,)>, thesix::CacheError> = sqlx::query_as(&sql)
             .bind(key.0)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+            .map_err(|_| thesix::CacheError::TierUnavailable);
+        let row = self.record(row)?;
         match row {
-            Some((bytes,)) => Ok(Some(V::decode_bytes(&bytes)?)),
+            Some((bytes,)) => self.record(V::decode_bytes(&bytes).map(Some)),
             None => Ok(None),
         }
     }
@@ -851,37 +918,39 @@ where
         _ttl: Option<std::time::Duration>,
     ) -> Result<(), thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        let bytes = value.encode_bytes()?;
+        let bytes = self.record(value.encode_bytes())?;
         let sql = format!(
             "INSERT INTO \"{}\" (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
             self.table
         );
-        sqlx::query(&sql)
+        let outcome = sqlx::query(&sql)
             .bind(key.0)
             .bind(bytes)
             .execute(&self.pool)
             .await
-            .map_err(|_| thesix::CacheError::TierUnavailable)?;
-        Ok(())
+            .map(|_| ())
+            .map_err(|_| thesix::CacheError::TierUnavailable);
+        self.record(outcome)
     }
     async fn remove(&self, key: &thesix::KeyRef<'_>) -> Result<(), thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
         let sql = format!("DELETE FROM \"{}\" WHERE key = $1", self.table);
-        sqlx::query(&sql)
+        let outcome = sqlx::query(&sql)
             .bind(key.0)
             .execute(&self.pool)
             .await
-            .map_err(|_| thesix::CacheError::TierUnavailable)?;
-        Ok(())
+            .map(|_| ())
+            .map_err(|_| thesix::CacheError::TierUnavailable);
+        self.record(outcome)
     }
     async fn contains(&self, key: &thesix::KeyRef<'_>) -> Result<bool, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
         let sql = format!("SELECT 1 FROM \"{}\" WHERE key = $1 LIMIT 1", self.table);
-        let row: Option<(i32,)> = sqlx::query_as(&sql)
+        let row: Result<Option<(i32,)>, thesix::CacheError> = sqlx::query_as(&sql)
             .bind(key.0)
             .fetch_optional(&self.pool)
             .await
-            .map_err(|_| thesix::CacheError::TierUnavailable)?;
-        Ok(row.is_some())
+            .map_err(|_| thesix::CacheError::TierUnavailable);
+        Ok(self.record(row)?.is_some())
     }
 }

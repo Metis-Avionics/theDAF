@@ -315,3 +315,62 @@ class TestResilienceClauses:
         assert "daf-resilience" in declared.get("dependencies", {}), (
             "daf-messaging (the refactored consumer) declares the authority"
         )
+
+
+class TestUnhappyClauses:
+    """The [unhappy] contract (2026-12-19): every discipline is bound to a
+    named proving test, and the CI lanes that EXECUTE the feature-gated
+    and flag-gated batteries actually exist — a battery that only compiles
+    or only skips is a gap, not coverage."""
+
+    def test_unhappy_clauses_are_bound(self) -> None:
+        clauses = {
+            b["clause"]
+            for b in contract().get("gates", {}).get("binding", [])
+        }
+        required = {
+            "unhappy.gate_wiring",
+            "unhappy.http_router",
+            "unhappy.ffi_boundary",
+            "unhappy.cli_parity",
+            "unhappy.crypto_tamper",
+            "unhappy.messaging_frames",
+            "unhappy.config_bounds",
+            "unhappy.signed_subject",
+            "unhappy.agents_registry",
+            "unhappy.algorithm_range",
+            "unhappy.runtime_entry",
+            "unhappy.repository_cas",
+            "unhappy.cache_facade",
+            "unhappy.lock_contention",
+            "unhappy.bounded_fuzz",
+        }
+        missing = required - clauses
+        assert not missing, f"unbound unhappy-path clauses: {sorted(missing)}"
+
+    def test_unhappy_gate_lanes_execute_in_ci(self) -> None:
+        ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+        # Feature-gated batteries (loom models, token bucket) execute.
+        assert "cargo test --workspace --all-features" in ci, (
+            "the all-features test lane went missing: loom/token-bucket "
+            "tests would compile under clippy but never execute"
+        )
+        # Flag-gated soak storms execute with every flag set.
+        for flag in ("DAF_TLS_SOAK", "DAF_WORKERS_SOAK", "DAF_RESILIENCE_SOAK"):
+            assert flag in ci, f"the soak lane lost {flag}: that storm only skips"
+
+    def test_unhappy_semantics_are_pinned_loud(self) -> None:
+        unhappy = contract()["unhappy"]
+        for discipline in (
+            "gate_wiring",
+            "loom",
+            "negative",
+            "fuzz",
+            "proptest",
+            "soak",
+            "contract",
+            "closures",
+        ):
+            assert unhappy[discipline], f"[unhappy].{discipline} is an owned decision"
+        assert "debug_assert is never the only guard" in unhappy["negative"]
+        assert "cargo-fuzz" in unhappy["fuzz"], "the fuzz adopt-vs-build is recorded"

@@ -46,7 +46,9 @@ impl FibonacciDP {
         state.iterations += 1;
         let fib_n_minus_1 = Self::compute_fib(state, n - 1)?;
         let fib_n_minus_2 = Self::compute_fib(state, n - 2)?;
-        let result = fib_n_minus_1 + fib_n_minus_2;
+        let result = fib_n_minus_1
+            .checked_add(fib_n_minus_2)
+            .ok_or_else(|| AlgorithmError::new("FibonacciDP result overflowed i64"))?;
 
         state.memo.insert(n, result);
         Ok(result)
@@ -68,7 +70,15 @@ impl daf_core::Algorithm for FibonacciDP {
         let n = *input
             .downcast_ref::<i64>()
             .ok_or_else(|| AlgorithmError::new("Expected i64 input for FibonacciDP"))?;
-        debug_assert!(n >= 0, "fibonacci input must be non-negative, got {}", n);
+        // Unhappy path, fail closed in every profile: negative inputs and
+        // inputs whose result overflows i64 (fib(93) and beyond) are typed
+        // refusals — never a negative "result", a wrapped value, or a
+        // recursion-depth stack overflow on a huge n.
+        if !(0..=92).contains(&n) {
+            return Err(AlgorithmError::new(format!(
+                "FibonacciDP input {n} outside the representable range 0..=92"
+            )));
+        }
         let mut state = self.state.lock().await;
         state.memo.clear();
         state.iterations = 0;

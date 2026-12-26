@@ -47,7 +47,15 @@ fn make_daf(
     cache: Arc<DafCache>,
     authorizer: Option<Arc<dyn Authorizer>>,
 ) -> DataAccess {
-    DataAccess::new(repo, cache, None, authorizer)
+    // Test embedding: the unauthenticated/unsigned decisions are named
+    // here explicitly; production defaults deny both.
+    let unauthenticated = authorizer.is_none();
+    let daf = DataAccess::new(repo, cache, None, authorizer).allow_unsigned_cache();
+    if unauthenticated {
+        daf.allow_unauthenticated()
+    } else {
+        daf
+    }
 }
 
 async fn cached_generation(cache: &DafCache, key: &str) -> u64 {
@@ -520,7 +528,7 @@ async fn test_empty_resource_id_rejected_before_auth() {
 }
 
 #[tokio::test]
-async fn test_no_authorizer_allows_all_operations() {
+async fn test_explicit_unauthenticated_opt_in_allows_operations() {
     let repo = Arc::new(MemoryRepository::<JsonValue>::new());
     let cache = native_cache();
     let daf = make_daf(
@@ -686,6 +694,7 @@ async fn pqc_signed_cache_value_is_signed_and_verified() {
         None,
         None,
     )
+    .allow_unauthenticated()
     .with_keyring(keyring.clone());
 
     save(
@@ -711,10 +720,13 @@ async fn pqc_signed_cache_value_is_signed_and_verified() {
 
     let namespace = hex::encode(Sha256::digest("123"));
     let mut payload = serde_json::Map::new();
-    payload.insert("algorithm".to_string(), serde_json::json!(""));
+    payload.insert("algorithm".to_string(), JsonValue::Null);
     payload.insert("filters".to_string(), JsonValue::Null);
     payload.insert("resource_id".to_string(), serde_json::json!("123"));
-    payload.insert("user_id".to_string(), serde_json::json!("anonymous"));
+    payload.insert(
+        "user_id".to_string(),
+        serde_json::json!(r#"["legacy",null]"#),
+    );
     let canonical = serde_json::to_string(&payload).unwrap();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
     let cache_key = format!("query:{namespace}:{digest}");
@@ -772,6 +784,7 @@ async fn pqc_unsigned_plain_value_is_not_served_when_keyring_is_set() {
         None,
         None,
     )
+    .allow_unauthenticated()
     .with_keyring(keyring.clone());
 
     save(
@@ -799,10 +812,13 @@ async fn pqc_unsigned_plain_value_is_not_served_when_keyring_is_set() {
     // configured, so this must be a miss (re-fetch + re-sign), never served.
     let namespace = hex::encode(Sha256::digest("123"));
     let mut payload = serde_json::Map::new();
-    payload.insert("algorithm".to_string(), serde_json::json!(""));
+    payload.insert("algorithm".to_string(), JsonValue::Null);
     payload.insert("filters".to_string(), JsonValue::Null);
     payload.insert("resource_id".to_string(), serde_json::json!("123"));
-    payload.insert("user_id".to_string(), serde_json::json!("anonymous"));
+    payload.insert(
+        "user_id".to_string(),
+        serde_json::json!(r#"["legacy",null]"#),
+    );
     let canonical = serde_json::to_string(&payload).unwrap();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
     let cache_key = format!("query:{namespace}:{digest}");
@@ -1190,19 +1206,23 @@ async fn test_query_with_filters_returns_matching_data() {
 async fn test_data_access_factory_creates_data_access() {
     let repo: Arc<dyn daf_core::Repository<JsonValue>> = Arc::new(MemoryRepository::new());
     let cache: Arc<DafCache> = native_cache();
-    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None);
+    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
     let daf = factory.create();
-    let (repo_out, cache_out, algs_out) = daf.get_components();
-    assert!(Arc::ptr_eq(&repo_out, &repo));
-    assert!(Arc::ptr_eq(&cache_out, &cache));
-    assert!(algs_out.is_empty());
+    // No component extraction (round-two sweep); the factory product is
+    // proven by use, in test_post_then_query_returns_fresh_data below.
+    let _ = (&repo, &cache);
+    assert!(daf.admits_unauthenticated());
 }
 
 #[tokio::test]
 async fn test_post_then_query_returns_fresh_data() {
     let repo = Arc::new(MemoryRepository::<JsonValue>::new());
     let cache = native_cache();
-    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None);
+    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
     let daf = factory.create();
 
     let post_result = daf
@@ -1280,8 +1300,12 @@ async fn test_post_then_query_returns_fresh_data() {
 async fn test_concurrent_queries_share_cache_hit() {
     let repo = Arc::new(MemoryRepository::<JsonValue>::new());
     let cache = native_cache();
-    let daf1 = DataAccess::new(repo.clone(), cache.clone(), None, None);
-    let daf2 = DataAccess::new(repo.clone(), cache.clone(), None, None);
+    let daf1 = DataAccess::new(repo.clone(), cache.clone(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
+    let daf2 = DataAccess::new(repo.clone(), cache.clone(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
 
     save(
         &repo,
@@ -1321,7 +1345,9 @@ async fn test_concurrent_queries_share_cache_hit() {
 async fn test_generation_missing_initializes_to_zero_on_miss() {
     let repo = Arc::new(MemoryRepository::<JsonValue>::new());
     let cache = native_cache();
-    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None);
+    let factory = DataAccessFactory::new(repo.clone(), cache.clone(), None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
     let daf = factory.create();
 
     save(
@@ -1538,15 +1564,22 @@ async fn generation_enum_comparison_in_query() {
     payload.insert("algorithm".to_string(), serde_json::Value::Null);
     payload.insert("filters".to_string(), serde_json::Value::Null);
     payload.insert("resource_id".to_string(), serde_json::json!("123"));
-    payload.insert("user_id".to_string(), serde_json::json!("anonymous"));
+    payload.insert(
+        "user_id".to_string(),
+        serde_json::json!(r#"["legacy",null]"#),
+    );
     let canonical = serde_json::to_string(&payload).unwrap();
     let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
     let cache_key = format!("query:{namespace}:{digest}");
 
+    // Stale: a Missing-generation (pre-write) projection. The put
+    // advanced the authority to Valid(1), so this must not compare
+    // current. (Round two: the replicated cache key now actually
+    // addresses the live slot, so the generation must be truly stale.)
     let stale_value = serde_json::json!({
         "raw": JsonValue::Object([("name".to_string(), JsonValue::String("Stale".to_string()))].into_iter().collect()),
         "transformed": JsonValue::Object([("name".to_string(), JsonValue::String("Stale".to_string()))].into_iter().collect()),
-        "generation": 1,
+        "generation": null,
     });
     cache
         .daf_set(

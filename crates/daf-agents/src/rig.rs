@@ -45,6 +45,14 @@ where
     /// the verified caller for every dispatch.
     #[must_use]
     pub fn new(tool: T, access: AccessSource, subject: Subject) -> Self {
+        // The rig dispatch name and the DAF tool name must agree: a
+        // mismatch is allowlist confusion between two registries.
+        assert!(!T::NAME.is_empty(), "a rig tool is named");
+        assert_eq!(
+            T::NAME,
+            tool.name(),
+            "RigToolName::NAME must equal Tool::name()"
+        );
         Self {
             tool,
             access,
@@ -76,7 +84,7 @@ where
     fn parameters(&self) -> serde_json::Value {
         let schema = serde_json::json!({
             "type": "object",
-            "additionalProperties": true,
+            "additionalProperties": false,
         });
         assert_eq!(
             schema.get("type").and_then(Value::as_str),

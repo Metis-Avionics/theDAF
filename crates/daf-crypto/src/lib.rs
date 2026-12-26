@@ -35,8 +35,8 @@ pub mod identity;
 pub mod keyring;
 
 pub use envelope::{
-    sealed_canonical_bytes, sealed_from_json, sealed_to_json, sign_entry, sign_sealed,
-    verify_entry, verify_sealed,
+    sealed_canonical_bytes, sealed_from_json, sealed_metadata_is_minted_shape, sealed_to_json,
+    sign_entry, sign_sealed, verify_entry, verify_sealed,
 };
 pub use identity::{
     IdentityError, IdentityMaterial, IdentityRole, InternalCa, IssuedIdentity, MlDsa65Certificate,

@@ -32,33 +32,42 @@ impl<T: Clone + Send + Sync + 'static + serde::Serialize + std::fmt::Debug + Par
     Repository<T> for MemoryRepository<T>
 {
     async fn get(&self, key: &ResourceId) -> Result<Option<Arc<T>>, RepositoryError> {
-        debug_assert!(!key.0.is_empty(), "resource_id must not be empty");
+        if key.0.is_empty() {
+            return Err(RepositoryError::new("resource_id must not be empty"));
+        }
         let store = self.store.read().await;
         let value = store.get(&key.0).cloned();
         Ok(value.map(Arc::new))
     }
 
     async fn save(&self, key: &ResourceId, value: T) -> Result<(), RepositoryError> {
-        debug_assert!(!key.0.is_empty(), "resource_id must not be empty");
+        if key.0.is_empty() {
+            return Err(RepositoryError::new("resource_id must not be empty"));
+        }
         let mut store = self.store.write().await;
         store.insert(key.0.clone(), value);
         Ok(())
     }
 
     async fn delete(&self, key: &ResourceId) -> Result<(), RepositoryError> {
-        debug_assert!(!key.0.is_empty(), "resource_id must not be empty");
+        if key.0.is_empty() {
+            return Err(RepositoryError::new("resource_id must not be empty"));
+        }
         let mut store = self.store.write().await;
         store.remove(&key.0);
         Ok(())
     }
 
     async fn create(&self, value: T) -> Result<ResourceId, RepositoryError> {
-        let ulid_str = ::ulid::Ulid::generate().to_string();
-        debug_assert!(!ulid_str.is_empty(), "generated ULID must not be empty");
-        let resource_id = ResourceId::new(ulid_str);
         let mut store = self.store.write().await;
-        store.insert(resource_id.0.clone(), value);
-        Ok(resource_id)
+        // Never overwrite on an id collision: regenerate until fresh.
+        loop {
+            let resource_id = ResourceId::new(::ulid::Ulid::generate().to_string());
+            if !store.contains_key(&resource_id.0) {
+                store.insert(resource_id.0.clone(), value);
+                return Ok(resource_id);
+            }
+        }
     }
 
     async fn try_update(
@@ -67,7 +76,9 @@ impl<T: Clone + Send + Sync + 'static + serde::Serialize + std::fmt::Debug + Par
         expected: &T,
         update: Box<dyn FnOnce(T) -> T + Send + 'static>,
     ) -> Result<Option<T>, RepositoryError> {
-        debug_assert!(!key.0.is_empty(), "resource_id must not be empty");
+        if key.0.is_empty() {
+            return Err(RepositoryError::new("resource_id must not be empty"));
+        }
         let mut store = self.store.write().await;
         let current = match store.get(&key.0) {
             Some(v) => v,
@@ -84,7 +95,9 @@ impl<T: Clone + Send + Sync + 'static + serde::Serialize + std::fmt::Debug + Par
     }
 
     async fn try_delete(&self, key: &ResourceId, expected: &T) -> Result<bool, RepositoryError> {
-        debug_assert!(!key.0.is_empty(), "resource_id must not be empty");
+        if key.0.is_empty() {
+            return Err(RepositoryError::new("resource_id must not be empty"));
+        }
         let mut store = self.store.write().await;
         let current = match store.get(&key.0) {
             Some(v) => v,
@@ -105,5 +118,122 @@ impl<T: Clone + Send + Sync + 'static + serde::Serialize + std::fmt::Debug + Par
 {
     fn values_equal(a: &T, b: &T) -> bool {
         a == b
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo() -> MemoryRepository<String> {
+        MemoryRepository::new()
+    }
+
+    #[tokio::test]
+    async fn save_get_overwrite_and_absent() {
+        let repo = repo();
+        let key = ResourceId::new("a");
+        assert_eq!(repo.get(&key).await.unwrap(), None);
+        repo.save(&key, "one".to_string()).await.unwrap();
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"one".to_string())
+        );
+        repo.save(&key, "two".to_string()).await.unwrap();
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"two".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_present_and_absent_both_succeed() {
+        let repo = repo();
+        let key = ResourceId::new("a");
+        repo.delete(&key).await.unwrap();
+        repo.save(&key, "one".to_string()).await.unwrap();
+        repo.delete(&key).await.unwrap();
+        assert_eq!(repo.get(&key).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn create_allocates_distinct_retrievable_ids() {
+        let repo = repo();
+        let first = repo.create("one".to_string()).await.unwrap();
+        let second = repo.create("two".to_string()).await.unwrap();
+        assert_ne!(first, second);
+        assert!(!first.0.is_empty());
+        assert_eq!(
+            repo.get(&first).await.unwrap().as_deref(),
+            Some(&"one".to_string())
+        );
+        assert_eq!(
+            repo.get(&second).await.unwrap().as_deref(),
+            Some(&"two".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn try_update_applies_only_on_expected_value() {
+        let repo = repo();
+        let key = ResourceId::new("a");
+        repo.save(&key, "one".to_string()).await.unwrap();
+        // Lost race: stored value moved on, nothing is written.
+        let lost = repo
+            .try_update(&key, &"stale".to_string(), Box::new(|_| "bad".to_string()))
+            .await
+            .unwrap();
+        assert_eq!(lost, None);
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"one".to_string())
+        );
+        // Won race: update sees the current value.
+        let won = repo
+            .try_update(&key, &"one".to_string(), Box::new(|v| format!("{v}+")))
+            .await
+            .unwrap();
+        assert_eq!(won.as_deref(), Some("one+"));
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"one+".to_string())
+        );
+        // Absent key: no creation through the CAS edge.
+        let absent = repo
+            .try_update(
+                &ResourceId::new("missing"),
+                &"x".to_string(),
+                Box::new(|_| "y".to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(absent, None);
+    }
+
+    #[tokio::test]
+    async fn try_delete_requires_expected_value() {
+        let repo = repo();
+        let key = ResourceId::new("a");
+        assert!(!repo.try_delete(&key, &"one".to_string()).await.unwrap());
+        repo.save(&key, "one".to_string()).await.unwrap();
+        assert!(!repo.try_delete(&key, &"stale".to_string()).await.unwrap());
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"one".to_string())
+        );
+        assert!(repo.try_delete(&key, &"one".to_string()).await.unwrap());
+        assert_eq!(repo.get(&key).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn clones_share_the_store() {
+        let repo = repo();
+        let clone = repo.clone();
+        let key = ResourceId::new("a");
+        clone.save(&key, "one".to_string()).await.unwrap();
+        assert_eq!(
+            repo.get(&key).await.unwrap().as_deref(),
+            Some(&"one".to_string())
+        );
     }
 }

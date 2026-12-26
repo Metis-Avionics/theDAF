@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "daf-agents"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-application",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "daf-algorithms"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-core",
@@ -549,7 +549,7 @@ dependencies = [
 
 [[package]]
 name = "daf-application"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-core",
@@ -566,13 +566,14 @@ dependencies = [
 
 [[package]]
 name = "daf-core"
-version = "0.3.5"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-crypto",
  "hex",
  "jiff",
  "moka",
+ "proptest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -584,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "daf-crypto"
-version = "0.3.5"
+version = "1.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -599,7 +600,7 @@ dependencies = [
 
 [[package]]
 name = "daf-ffi"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "daf-algorithms",
  "daf-application",
@@ -613,28 +614,47 @@ dependencies = [
 
 [[package]]
 name = "daf-http"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
+ "async-trait",
  "axum",
  "daf-application",
  "daf-core",
  "daf-crypto",
  "daf-messaging",
+ "daf-repository",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "proptest",
  "rcgen",
  "rustls",
  "rustls-pki-types",
+ "serde_json",
  "thiserror",
  "time",
  "tokio",
  "tokio-rustls",
+ "tower",
+]
+
+[[package]]
+name = "daf-medallion"
+version = "1.0.0"
+dependencies = [
+ "daf-six",
+ "hex",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
 ]
 
 [[package]]
 name = "daf-messaging"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-crypto",
@@ -644,11 +664,12 @@ dependencies = [
  "thesix",
  "thiserror",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
 name = "daf-repository"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "daf-core",
@@ -659,7 +680,7 @@ dependencies = [
 
 [[package]]
 name = "daf-resilience"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "loom",
  "proptest",
@@ -668,14 +689,14 @@ dependencies = [
 
 [[package]]
 name = "daf-runtime"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "daf-six"
-version = "0.3.4"
+version = "1.0.0"
 dependencies = [
  "daf-core",
  "thesix",

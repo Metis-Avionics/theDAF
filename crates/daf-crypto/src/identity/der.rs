@@ -116,6 +116,11 @@ pub(crate) fn split_cert<'a>(cert: &'a [u8]) -> Result<CertLayout<'a>, IdentityE
     if outer.tag != TAG_SEQUENCE {
         return Err(IdentityError::MalformedDer("certificate not a SEQUENCE"));
     }
+    if !top.rest.is_empty() {
+        return Err(IdentityError::MalformedDer(
+            "trailing bytes after certificate",
+        ));
+    }
     let mut inner = DerCursor::new(outer.body);
     let tbs = inner
         .next()
@@ -129,16 +134,29 @@ pub(crate) fn split_cert<'a>(cert: &'a [u8]) -> Result<CertLayout<'a>, IdentityE
     let sig = inner
         .next()
         .ok_or(IdentityError::MalformedDer("missing signatureValue"))?;
-    if sig.tag != TAG_BIT_STRING || sig.body.is_empty() {
+    if sig.tag != TAG_BIT_STRING || sig.body.is_empty() || sig.body[0] != 0 {
         return Err(IdentityError::MalformedDer(
             "signatureValue not a BIT STRING",
         ));
     }
+    if !inner.rest.is_empty() {
+        return Err(IdentityError::MalformedDer(
+            "extra element in certificate SEQUENCE",
+        ));
+    }
+    if alg.tag != TAG_SEQUENCE {
+        return Err(IdentityError::MalformedDer(
+            "signatureAlgorithm not a SEQUENCE",
+        ));
+    }
     let mut alg_children = DerCursor::new(alg.body);
-    let oid = alg_children
+    let oid_elem = alg_children
         .next()
-        .ok_or(IdentityError::MalformedDer("missing signature OID"))?
-        .body;
+        .ok_or(IdentityError::MalformedDer("missing signature OID"))?;
+    if oid_elem.tag != 0x06 {
+        return Err(IdentityError::MalformedDer("signature algId is not an OID"));
+    }
+    let oid = oid_elem.body;
     Ok(CertLayout {
         tbs,
         sig_alg_oid: oid,
@@ -158,8 +176,11 @@ fn spki_raw<'b>(spki: &DerElem<'b>) -> Result<&'b [u8], IdentityError> {
     let bits = children
         .next()
         .ok_or(IdentityError::MalformedDer("missing SPKI BIT STRING"))?;
-    if bits.tag != TAG_BIT_STRING || bits.body.is_empty() {
+    if bits.tag != TAG_BIT_STRING || bits.body.is_empty() || bits.body[0] != 0 {
         return Err(IdentityError::MalformedDer("SPKI not a BIT STRING"));
+    }
+    if !children.rest.is_empty() {
+        return Err(IdentityError::MalformedDer("extra element in SPKI"));
     }
     let _ = algid;
     Ok(&bits.body[1..])
@@ -194,6 +215,10 @@ pub(crate) struct TbsRfc5280<'a> {
     pub spki_alg_oid: &'a [u8],
     /// `(not_before, not_after)` in unix seconds.
     pub validity: (u64, u64),
+    /// basicConstraints cA flag (`None` when the extension is absent).
+    pub is_ca: Option<bool>,
+    /// keyUsage keyCertSign bit (`None` when the extension is absent).
+    pub key_cert_sign: Option<bool>,
 }
 
 /// The RFC 5280 fields daf-crypto re-verifies, taken from the TBS.
@@ -251,12 +276,98 @@ pub(crate) fn tbs_rfc5280<'b>(tbs: &DerElem<'b>) -> Result<TbsRfc5280<'b>, Ident
             .next()
             .ok_or(IdentityError::MalformedDer("missing notAfter"))?,
     )?;
+    // Optional [1]/[2] unique identifiers, then [3] extensions. Unknown
+    // trailing elements are refused; extension values for
+    // basicConstraints (2.5.29.19) and keyUsage (2.5.29.15) are read so
+    // chain verification can require a real CA, not any leaf that can sign.
+    let mut is_ca = None;
+    let mut key_cert_sign = None;
+    while let Some(elem) = tbs_cursor.next() {
+        match elem.tag {
+            0x81 | 0x82 => {}
+            0xA3 => {
+                let mut ext_cursor = DerCursor::new(elem.body);
+                let extensions = ext_cursor
+                    .next()
+                    .ok_or(IdentityError::MalformedDer("missing extensions SEQUENCE"))?;
+                if extensions.tag != TAG_SEQUENCE || !ext_cursor.rest.is_empty() {
+                    return Err(IdentityError::MalformedDer("bad extensions shape"));
+                }
+                let mut rows = DerCursor::new(extensions.body);
+                while let Some(row) = rows.next() {
+                    if row.tag != TAG_SEQUENCE {
+                        return Err(IdentityError::MalformedDer("bad extension shape"));
+                    }
+                    let mut parts = DerCursor::new(row.body);
+                    let oid = parts
+                        .next()
+                        .ok_or(IdentityError::MalformedDer("extension missing OID"))?;
+                    if oid.tag != 0x06 {
+                        return Err(IdentityError::MalformedDer("extension id not an OID"));
+                    }
+                    let mut value = parts
+                        .next()
+                        .ok_or(IdentityError::MalformedDer("extension missing value"))?;
+                    if value.tag == 0x01 {
+                        // critical BOOLEAN, then the OCTET STRING value
+                        value = parts
+                            .next()
+                            .ok_or(IdentityError::MalformedDer("extension missing value"))?;
+                    }
+                    if value.tag != 0x04 || !parts.rest.is_empty() {
+                        return Err(IdentityError::MalformedDer("bad extension value shape"));
+                    }
+                    match oid.body {
+                        // 2.5.29.19 basicConstraints: SEQUENCE { BOOLEAN cA DEFAULT FALSE, ... }
+                        [0x55, 0x1D, 0x13] => {
+                            let mut inner = DerCursor::new(value.body);
+                            let seq = inner
+                                .next()
+                                .ok_or(IdentityError::MalformedDer("bad basicConstraints"))?;
+                            if seq.tag != TAG_SEQUENCE || !inner.rest.is_empty() {
+                                return Err(IdentityError::MalformedDer("bad basicConstraints"));
+                            }
+                            let mut fields = DerCursor::new(seq.body);
+                            is_ca = Some(match fields.next() {
+                                Some(flag) if flag.tag == 0x01 => {
+                                    flag.body.first().is_some_and(|b| *b != 0)
+                                }
+                                _ => false,
+                            });
+                        }
+                        // 2.5.29.15 keyUsage: BIT STRING; keyCertSign is bit 5.
+                        [0x55, 0x1D, 0x0F] => {
+                            let mut inner = DerCursor::new(value.body);
+                            let bits = inner
+                                .next()
+                                .ok_or(IdentityError::MalformedDer("bad keyUsage"))?;
+                            if bits.tag != TAG_BIT_STRING
+                                || bits.body.len() < 2
+                                || !inner.rest.is_empty()
+                            {
+                                return Err(IdentityError::MalformedDer("bad keyUsage"));
+                            }
+                            key_cert_sign = Some(bits.body[1] & 0b0000_0100 != 0);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {
+                return Err(IdentityError::MalformedDer(
+                    "unexpected trailing TBSCertificate element",
+                ));
+            }
+        }
+    }
     Ok(TbsRfc5280 {
         issuer_encoded: issuer.encoded,
         subject_encoded: subject.encoded,
         spki_raw: spki_raw(&spki)?,
         spki_alg_oid: spki_alg_oid(&spki)?,
         validity: (not_before, not_after),
+        is_ca,
+        key_cert_sign,
     })
 }
 
@@ -304,7 +415,29 @@ fn parse_time(elem: &DerElem<'_>) -> Result<u64, IdentityError> {
     let minute = two(&digits, idx - 2)?;
     idx += 2; // second
     let second = two(&digits, idx - 2)?;
-    if month == 0 || month > 12 || day == 0 || day > 31 || hour > 23 || minute > 59 || second > 60 {
+    // Exact shape only: `YYMMDDHHMMSSZ` / `YYYYMMDDHHMMSSZ`. A numeric
+    // offset or any trailing garbage is refused, never silently read as
+    // UTC.
+    let want_len = if is_utc { 13 } else { 15 };
+    if digits.len() != want_len || digits.last() != Some(&'Z') {
+        return Err(IdentityError::MalformedDer("validity not exact Z form"));
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let days_in_month = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    if month == 0
+        || month > 12
+        || day == 0
+        || day > days_in_month
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
         return Err(IdentityError::MalformedDer("validity out of range"));
     }
     let (year_i, month_i, day_i) = (year as i64, month as i64, day as i64);

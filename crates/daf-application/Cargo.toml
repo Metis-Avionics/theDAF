@@ -9,8 +9,8 @@ keywords = ["data-access", "repository", "cache"]
 
 [dependencies]
 daf-crypto.workspace = true
-daf-core = { path = "../daf-core", version = "0.3.3" }
-daf-repository = { path = "../daf-repository", version = "0.3.3" }
+daf-core = { path = "../daf-core", version = "1.0.0" }
+daf-repository = { path = "../daf-repository", version = "1.0.0" }
 async-trait.workspace = true
 tokio.workspace = true
 sha2.workspace = true
