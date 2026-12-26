@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.next/
+.turbo/
+out/
+*.local
+.env
+.env.*
+!.env.example
+generated/
+db.sqlite
+db.sqlite-journal
+.scriptc/
+coverage/
+*.tsbuildinfo
+.DS_Store
