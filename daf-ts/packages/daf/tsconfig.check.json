@@ -1,0 +1,1 @@
+{"compilerOptions":{"emitDeclarationOnly":false,"noEmit":true,"rootDir":"."},"extends":"./tsconfig.json","include":["src","test"]}
