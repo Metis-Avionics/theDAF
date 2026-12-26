@@ -639,6 +639,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "daf-medallion"
+version = "1.0.0"
+dependencies = [
+ "daf-six",
+ "hex",
+ "jiff",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "daf-messaging"
 version = "1.0.0"
 dependencies = [

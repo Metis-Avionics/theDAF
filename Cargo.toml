@@ -7,6 +7,7 @@ members = [
     "crates/daf-core",
     "crates/daf-crypto",
     "crates/daf-six",
+    "crates/daf-medallion",
     "crates/daf-application",
     "crates/daf-repository",
     "crates/daf-algorithms",
@@ -137,6 +138,7 @@ daf-resilience = { path = "crates/daf-resilience", version = "1.0.0" }
 daf-crypto = { path = "crates/daf-crypto", version = "1.0.0" }
 daf-core = { path = "crates/daf-core", version = "1.0.0" }
 daf-six = { path = "crates/daf-six", version = "1.0.0" }
+daf-medallion = { path = "crates/daf-medallion", version = "1.0.0" }
 daf-repository = { path = "crates/daf-repository", version = "1.0.0" }
 daf-algorithms = { path = "crates/daf-algorithms", version = "1.0.0" }
 daf-runtime = { path = "crates/daf-runtime", version = "1.0.0" }
