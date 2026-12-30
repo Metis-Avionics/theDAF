@@ -1,0 +1,8 @@
+{
+ "label": "PROTOTYPE HMAC \u2014 NOT production",
+ "algorithm": "HMAC-SHA256 (prototype signer; production: ML-DSA-65, custody = Leo gate)",
+ "key_hex": "ac717e6381eb07f7f562198b0a56bbcbf81054910c9ed645b1aa19331c18efe8",
+ "run_started": "2026-12-30T08:36:43.699683+00:00",
+ "scope": "this dataset only (dataset/ in this pack)",
+ "archived_2026_12_29_dataset": "UNVERIFIABLE \u2014 ephemeral key, never persisted, not retro-claimed"
+}

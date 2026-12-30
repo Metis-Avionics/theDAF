@@ -1062,3 +1062,8 @@ mod tests {
         );
     }
 }
+
+/// Quarantine gate v2 (bronze → silver): Rust port of the validated
+/// Python reference implementation. See `src/quarantine.rs`,
+/// `docs/RUST_PORT_SPEC.md` and `docs/THREAT_MODEL.md` in this crate.
+pub mod quarantine;
