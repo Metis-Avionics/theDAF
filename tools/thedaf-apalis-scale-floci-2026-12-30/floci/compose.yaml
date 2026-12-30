@@ -1,0 +1,12 @@
+# Floci — local AWS emulator (LocalStack alternative), benchmark baseline.
+# Verified 2026-12-30 from Floci docs / Docker Hub: image floci/floci:latest,
+# default port 4566. Docker socket is only needed for real-container services
+# (Lambda, RDS, ECS, ...). The SQS benchmark in this pack does NOT need it,
+# so it is omitted in run-floci.sh; add it back for Lambda work:
+#   volumes:
+#     - /var/run/docker.sock:/var/run/docker.sock   (podman: /run/podman/podman.sock)
+services:
+  floci:
+    image: floci/floci:latest
+    ports:
+      - "4566:4566"
