@@ -1,0 +1,30 @@
+{
+  "scope": "Floci local emulator (localhost:4566), single host, SQS Query protocol, stdlib Python client, 1 producer + 1 consumer thread, batch receive/delete = 10",
+  "not_scope": "NOT real AWS SQS; NOT production performance; NOT the theDAF+Apalis native side (separate lane)",
+  "endpoint": "http://localhost:4566",
+  "queue": "seg-queue-bench",
+  "n_requested": 2000,
+  "n_received": 2000,
+  "payload_bytes": 256,
+  "wall_s": 5.757,
+  "throughput_msgs_per_s_overall": 347.4,
+  "send_api_latency": {
+    "count": 2000,
+    "min_ms": 1.127,
+    "p50_ms": 2.046,
+    "p95_ms": 4.256,
+    "p99_ms": 23.621,
+    "max_ms": 173.887,
+    "mean_ms": 2.866
+  },
+  "end_to_end_queue_roundtrip_latency": {
+    "count": 2000,
+    "min_ms": 1.682,
+    "p50_ms": 4.474,
+    "p95_ms": 22.576,
+    "p99_ms": 29.635,
+    "max_ms": 177.29,
+    "mean_ms": 6.034
+  },
+  "error": null
+}

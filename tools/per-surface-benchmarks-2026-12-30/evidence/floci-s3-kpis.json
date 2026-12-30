@@ -1,0 +1,29 @@
+{
+  "scope": "Floci local emulator (localhost:4566), single host, S3 REST XML path-style, stdlib Python client, sequential single client, put-all-then-get-all",
+  "not_scope": "NOT real AWS S3; NOT production performance; NO theSix counterpart run (interface mismatch, see segments/storage-cache.md)",
+  "side": "floci-s3",
+  "endpoint": "http://localhost:4566",
+  "bucket": "seg-bench",
+  "n_objects": 2000,
+  "payload_bytes": 256,
+  "wall_s": 6.204,
+  "put_latency": {
+    "count": 2000,
+    "min_ms": 0.863,
+    "p50_ms": 1.52,
+    "p95_ms": 2.083,
+    "p99_ms": 2.774,
+    "max_ms": 22.35,
+    "mean_ms": 1.572
+  },
+  "get_latency": {
+    "count": 2000,
+    "min_ms": 0.784,
+    "p50_ms": 1.383,
+    "p95_ms": 2.228,
+    "p99_ms": 3.714,
+    "max_ms": 31.583,
+    "mean_ms": 1.525
+  },
+  "error": null
+}
