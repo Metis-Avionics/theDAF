@@ -8,6 +8,16 @@ the **compute orchestration substrate** everything integrates into.
 Local pack; pushed to theDAF draft PR as a lossy-labelled snapshot
 (see Push record). Nothing merged, nothing published.
 
+## Push record
+
+2026-12-30: 35 UTF-8 files / 342,611 B pushed to theDAF draft PR
+[#69](https://github.com/Metis-Avionics/theDAF/pull/69) branch
+`snapshot/finishing-2026-12-25` under
+`tools/thedaf-apalis-scale-floci-2026-12-30/`, snapshot commit
+`bda22dcc5bb7`. Lossy route: no git history, no binaries (one `.pyc`
+excluded), no workflow files (none in pack). PR #69 remains an open
+draft whose own text says do not merge — left unmerged.
+
 ## Plain verdict
 
 **Built and measured at prototype scope.** The in-process Apalis lane
