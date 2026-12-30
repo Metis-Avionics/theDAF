@@ -1,3 +1,5 @@
+//! Contract tests: the wire, wrap-identity and generation clauses of theDAF.toml.
+#![allow(deprecated)]
 use std::collections::HashMap;
 
 use daf_core::{
@@ -92,7 +94,7 @@ fn query_result_contains_expected_fields() {
         error_type: None,
         cache_hit: false,
         algorithm_stats: None,
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
     };
     assert!(result.success);
     assert!(!result.cache_hit);
@@ -106,7 +108,7 @@ fn mutation_result_contains_expected_fields() {
         data: Some(json!({"id": "123"})),
         error: None,
         error_type: None,
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
     };
     assert!(result.success);
     assert_eq!(result.resource_id.unwrap().0, "123");
@@ -121,7 +123,7 @@ fn query_result_serde_round_trip() {
         error_type: None,
         cache_hit: true,
         algorithm_stats: None,
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
     };
     let json = serde_json::to_value(&result).unwrap();
     let decoded: QueryResult = serde_json::from_value(json).unwrap();
@@ -137,7 +139,7 @@ fn mutation_result_serde_round_trip() {
         data: Some(json!({"name": "John"})),
         error: None,
         error_type: None,
-        timestamp: chrono::Utc::now(),
+        timestamp: jiff::Timestamp::now(),
     };
     let json = serde_json::to_value(&result).unwrap();
     let decoded: daf_core::MutationResult = serde_json::from_value(json).unwrap();

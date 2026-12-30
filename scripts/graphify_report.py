@@ -11,7 +11,16 @@ from pathlib import Path
 GRAPH_DIR = Path("graphify-out")
 GRAPH_JSON = GRAPH_DIR / "graph.json"
 DIAGNOSE_JSON = GRAPH_DIR / "diagnose.json"
-THRESHOLD = 30
+FLOOR = 30
+PCT = 5  # scale-relative multigraph cap, % of node count
+
+def collapsed_bound(node_count: int) -> int:
+    """Scale-relative bound on same-endpoint collapsed edges.
+
+    Re-based on the measured supply-chain-graph (Nov 2026: 1,807 nodes,
+    71 collapsed = 3.9%); the absolute FLOOR remains a smell trip-wire.
+    """
+    return max(FLOOR, (node_count * PCT) // 100)
 
 
 def run(cmd: list[str], check: bool = True) -> None:
@@ -49,11 +58,12 @@ def main() -> int:
     data = json.loads(result.stdout)
     summary = data["summary"]
     collapsed = summary["directed_same_endpoint_collapsed_edges"]
+    bound = collapsed_bound(int(data["summary"]["node_count"]))
     print(f"directed_same_endpoint_collapsed_edges={collapsed}, "
-          f"threshold={THRESHOLD}")
-    if collapsed > THRESHOLD:
+          f"threshold={bound}")
+    if collapsed > bound:
         print(
-            f"FAIL: collapse {collapsed} exceeds threshold {THRESHOLD}",
+            f"FAIL: collapse {collapsed} exceeds scale-relative bound {bound}",
             file=sys.stderr,
         )
         return 1

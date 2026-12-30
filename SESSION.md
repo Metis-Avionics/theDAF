@@ -1,3 +1,324 @@
+Agent-impl-cure-11-14c Status: active
+Completed session: the machete cure full inventory — the 11 unused declarations dropped across the five brought-up crates
+UTC: 2026-11-14
+
+Released files:
+- crates/daf-cache/Cargo.toml, crates/daf-application/Cargo.toml, crates/daf-http/Cargo.toml, crates/daf-ffi/Cargo.toml, crates/daf-repository/Cargo.toml — the machete-flagged unused declarations removed (each grep-proven: zero src and zero tests/benches references, macro names checked for the async_trait attribute form); Cargo.lock pruned by cargo metadata.
+
+Local gates (cargo through the serial /proc gate, scoped):
+- cargo metadata --locked --offline — green.
+- cargo deny check advisories bans licenses sources — green (all four ok).
+- cargo check -p daf-cache / daf-application / daf-http / daf-ffi / daf-repository — green (offline).
+
+Agent-impl-cure-11-14b Status: active
+Completed session: the machete cure — the unused thiserror declarations left by the brought-up cache-wave manifests dropped
+UTC: 2026-11-14
+
+Released files:
+- crates/daf-cache/Cargo.toml, crates/daf-application/Cargo.toml — thiserror.workspace dropped (zero references); Cargo.lock pruned by cargo metadata.
+
+Local gates (cargo through the serial /proc gate, scoped):
+- cargo metadata --locked --offline — green.
+- cargo deny check advisories bans licenses sources — green (all four ok).
+- cargo check -p daf-cache, cargo check -p daf-application — green (offline).
+
+Agent-impl-cure-11-14 Status: active
+Completed session: the supply-chain gate lock cure (the brought-up lock repaired + the yanked chacha20 lifted)
+UTC: 2026-11-14
+
+Released files:
+- Cargo.lock — the merge's textual-graph artifacts repaired to the resolver truth (hashbrown 0.17.1 deps = allocator-api2 + equivalent + foldhash 0.2.0 per the crate manifest; the bare duplicate hashbrown block and the doubled foldhash block removed), then the targeted re-resolves: rand 0.10.2 -> 0.10.3, chacha20 0.10.1 (yanked) -> 0.10.2, ulid stays 3.0.0 (latest). lru 0.18.5 + tokio 1.53.3 carried through the merge.
+
+Local gates (cargo through the serial /proc gate, scoped):
+- cargo metadata --locked --offline — green.
+- cargo deny check advisories — green (advisories ok, no yanked warning).
+
+Agent-daf-cache-l4-battery Status: active
+Completed session: the daf-cache L4 sled rung battery (the stacked recovery leg)
+UTC: 2026-11-14T00:00Z
+
+Released files:
+- crates/daf-cache/tests/sled_cache_tests.rs — the `Cache` trait battery for
+  the L4 disk tier, against real ephemeral stores (`sled::Config::new()
+  .temporary(true)`, one per test — no external service, every test owns its
+  pages): the tier pin (L4 strictly between L3 and L5), set/get roundtrip
+  with the L4 origin marker, get-miss, overwrite-last-write-wins, the
+  pre-I/O `Vec<u8>` value contract (the mismatch message names the
+  remedy — "serialize before set"), delete-exact + absent-delete-is-ok,
+  LITERAL prefix deletes (sled's `scan_prefix` never wildcards `%`/`_`,
+  matching the L3 Postgres tier's `ESCAPE '\'` contract), `shake`
+  counting-and-emptying its class, and `clear`. Authored 2026-10-25
+  alongside the L3 leg (the same October tree, battery present then);
+  lands as the stacked leg of the recovery relaunch.
+- CHANGELOG.md, SESSION.md, HANDOVER.md — the ledger rows.
+
+Local gates run:
+- The battery is exercised by the October recovery verdict queue:
+  `cargo test -p daf-cache --features postgres,redis,sled` compiles and
+  runs this battery in that tree (verdicts recorded in that lane's log on
+  2026-11-13/14); `cargo fmt -p daf-cache` and `scripts/power_of_ten_rust.py`
+  cover it in the same posture. The L3-leg tree and this stacked tree differ
+  only by this battery file and the ledger rows, so the shared verdicts
+  transfer; the stacked branch's own head is re-verified by CI (the
+  tier-battery run in `.github/workflows/ci.yml` covers the postgres,
+  redis and sled backends on every push).
+
+Agent-daf-cache-tiers Status: active
+Completed session: the daf-cache L3/L4 tier realization (utilization finding #4's blocker cleared)
+UTC: 2026-10-25T09:40Z
+
+Released files:
+- crates/daf-cache/src/postgres.rs — the L3 Postgres tier realized: the
+  feature-gated stub (`_pool: ()`, trait-incomplete `delete_prefix`, no
+  `tier()`, never even declared in lib.rs) became a real `PostgresCache` over
+  sqlx PgPool with session/row storage (`daf_cache_entries`: `key TEXT
+  PRIMARY KEY`, `value BYTEA`). Three construction inlets (eager `connect`
+  with idempotent `ensure_schema`, deferred `connect_lazy`, shared-pool
+  `with_pool`); the `Cache` trait fully implemented: get carries
+  `origin_tier = Tier::L3`, set enforces the `Vec<u8>` value contract BEFORE
+  any I/O, delete_prefix is LITERAL-prefix (LIKE with `ESCAPE '\'`; `%`, `_`,
+  `\` in the caller's prefix match themselves), shake counts and empties,
+  clear wipes the row store, tier pins L3 between L2 and L4. The value
+  contract is checked pre-I/O so a mismatched payload rejects even against an
+  unreachable tier; transport failures surface as `CacheError` (never silent
+  collapse, never Ok(None) ghosts).
+- crates/daf-cache/src/lib.rs — the module wired in: `#[cfg(feature =
+  "postgres")] pub mod postgres;` + the `PostgresCache` re-export + the
+  crate-doc line. The stub previously could not have compiled anywhere: its
+  `delete_prefix` returned `Result<(), CacheError>` against the trait's
+  `Result<u64, CacheError>`.
+- crates/daf-cache/Cargo.toml — `postgres` feature adding optional `sqlx`
+  (0.9, default-features off: postgres + runtime-tokio + tls-none) — the
+  no-runtime-dep default posture of the crate is unchanged: without
+  `--features postgres` the tier does not compile in, exactly like
+  `redis`/`sled`.
+- crates/daf-cache/tests/postgres_cache_tests.rs — the trait battery:
+  server-free legs (tier pin, URL-parse rejection, lazy-contract, value
+  contract pre-I/O rejection, transport failures surfacing as CacheError on
+  get/delete/set) + live legs over `DAF_CACHE_PG_URL` (recorded skip when
+  unset; full get/set/overwrite/delete/delete_prefix-literal/shake/clear
+  cycle + ensure_schema idempotence against a real PostgreSQL).
+- docs/daf-utilization-flag.md — the dated erratum on the tier-stub claim
+  (see the doc's Erratum section).
+- CHANGELOG.md, SESSION.md, HANDOVER.md — the ledger rows.
+
+Local gates run:
+- cargo fmt -p daf-cache (toolchain-pinned 1.99.0) — clean.
+- python scripts/power_of_ten_rust.py — green (the escape helper carried a
+  rule-5 assertion gap during drafting; fixed in the same change).
+- cargo invocations through the serial /proc gate (MemAvailable>=3GB,
+  load<4, flock-serialized slot), scoped `-p daf-cache` only:
+  recorded below in this entry as they complete. The default-feature
+  posture (`cargo test -p daf-cache`) and the realized tier
+  (`cargo test -p daf-cache --features postgres`) are separate verdicts.
+
+Notes:
+- L4 (`SledCache`) was verified real-in-tree by this lane (contrary to the
+  utilization doc's "two remote tiers are stubs" wording — redis.rs:1..99
+  and sled.rs:1..89 carry real trait bodies; the published 0.3.2 inherits
+  them). Its rung remains battery-less until the stacked L4 leg; the L4
+  verdict lands with that PR, not this one.
+- The crates.io publish + the next release band stay with the owner; no
+  version bump is taken in this change (the feature ships as Unreleased).
+Agent-daf-impl-hygiene Status: active
+Completed session: W-P2 supply-chain hygiene (deny.toml + CI supply-chain job + daf-messaging dep trim)
+UTC: 2026-10-25T09:00Z
+
+Released files:
+- deny.toml — cargo-deny policy: advisories v2 (four-field disposition law
+  for any ignore entry: `why | not-exploitable | path | reassess`), licenses
+  v2 (workspace MIT + reviewed transitive carriers), bans (wildcards deny,
+  duplicate versions warn with the tightening path stated), sources locked
+  to crates.io.
+- .github/workflows/ci.yml — the `supply-chain` job: `cargo deny check
+  advisories bans licenses sources`, `cargo machete`, `cargo audit` (all
+  three tools via taiki-e/install-action), wired into `build.needs`.
+- crates/daf-messaging/Cargo.toml — dropped the four unused declared deps
+  (daf-core, daf-algorithms, async-trait, tokio); the 2-line shell references
+  none of them and machete now proves that in CI. Role disposition stays with
+  W-P5/W-P6.
+- CHANGELOG.md (the two [Unreleased] sections merged while landing the
+  W-P2 row), SESSION.md.
+
+- Advisory-fix rows (the gate run): the cargo-deny first CI run found three
+  pre-existing RustSec advisories on main's lock — the lru pair
+  (RUSTSEC-2026-0002 the IterMut soundness, fixed >=0.16.3, and
+  RUSTSEC-2026-0253 the pop() panic-safety use-after-free, whose binding bar
+  is >=0.18.2) and the tokio AsyncFd I/O-safety one (RUSTSEC-2026-0386,
+  fixed >=1.53.3). Fixed in this change: the workspace lru request
+  "0.12" -> "0.18" (the only three call sites, in daf-cache, are
+  signature-stable: LruCache::new(NonZeroUsize) and LruCache::unbounded()
+  compile unchanged) + the tokio lock update to 1.53.3 (lock-only; the "1"
+  request holds). No ignore entries taken. The 0.16-first attempt was
+  corrected by the gate's own second run — the binding bar lives at 0.18.2;
+  the landed lock resolves the request to lru 0.18.5 (hashbrown 0.17.1
+  transitive; allocator-api2 leaves the lock with the new lru line).
+
+Local gates run (cargo invocations through the serial /proc gate:
+MemAvailable>=3GB, load<4; cargo-deny 0.20.2 local, machete prebuilt 0.9.2):
+- cargo deny check advisories bans licenses sources — recorded below.
+- cargo machete — recorded below.
+- python scripts/power_of_ten_rust.py — green (no Rust source change).
+- cargo audit local verdict transfers to CI (the CI `supply-chain` job owns
+  the authoritative verdict on the pushed head).
+
+Agent-daf-prod-plan-4c19 Status: active
+Completed session: the production-readiness program + the GraphQL seam annex (design-first, docs only)
+UTC: 2026-10-25T04:05Z
+
+Released files:
+- docs/proposals/daf-production-readiness.md — the gap audit (8 axes x the
+  crate family, evidence-cited), the facade retirement arc (0.3.x deprecated
+  -> 0.4.0 facade-0-2 feature default-on -> 0.5.0 removal), the wave plan
+  (W-P1..W-P6), the honest downstream-integration-test row.
+- docs/daf-graphql-seam-design.md — the seam annex: the daf-graphql member
+  (the daf-http precedent extended), the macro-authored field/wired-types
+  thesis, SDL/DDL agreement artifacts (checked, CI-diffed), the
+  generation-driven subscription design re-homing the daf-messaging shell.
+- CHANGELOG.md, SESSION.md.
+
+Method (design-first; NO implementation landed; no cargo/rustc anywhere):
+- the gap audit = source-verified per axis (absence rows verified by grep
+  against .github/workflows/ci.yml + the manifests; presence rows cited
+  file:line),
+- the GraphQL positions are bounded by the 0.3 band's own laws
+  (transport-blind; tenant-owned pool denial ordering at generic/access.rs:257),
+- the seam thesis's consumer-side scale (the hand-wiring count) = the
+  owner's own seam inventory, referenced as such.
+
+Waves for the record: W-P2 ops legs (deny/machete/audit CI + daf-cache
+config/env + the no-op hook trait) -> W-P3 daf-graphql skeleton -> W-P4
+macro field clause + typed schema + SDL/DDL artifacts -> W-P5 subscriptions
++ the facade gate -> W-P6 facade removal.
+
+Agent-daf-v03-utilflag-7e2a Status: active
+Completed session: 0.3 utilization flag (AST-grade, sanitized) on docs/utilization-flag
+UTC: 2026-10-25T03:40Z
+
+Released files:
+- docs/daf-utilization-flag.md — the sanitized flag doc (consumers
+  pseudonymized; zero consumer names per the sanitization law).
+- docs/daf-utilization-flag.json — the machine ledger beside it.
+- CHANGELOG.md, SESSION.md.
+
+Method (no cargo/rustc anywhere; stdlib-only pass):
+- inventory from engine sources (daf-* = main post-#50; themql/prv = the
+  exact crates.io-pinned sources the consumer resolves),
+- use-path symbol-set parsing + body-token verification (strings blanked)
+  + macro-keyed use sites + one-hop barrel credit to the origin engine,
+- consumers fail-closed pseudonymized by the sanitizer script; the
+  sanitized artifact scrub-checked (no consumer token survives).
+
+Verdict rows worth carrying:
+- daf-core 16/82 = 19.5% used; the generic-access seam IS the consumption
+  (Subject ~880 body refs = the heaviest surface); ALL five declaration
+  macros = 0 invocations; the policy-table kit + Idempotency trait
+  unconsumed (the consumer re-implements the twins locally - verified).
+- daf-cache/application/runtime/http/ffi/messaging/repository/algorithms
+  = 0% (the transport/runtime/FFI/store legs are the consumer's own).
+- themql-core 15/87: the error + query/response envelope half; the tenant
+  pattern matcher + the envelope identity family unused.
+- prv engines: narrow cores (filter 27.3%, optimizer 24.3%, evaluation
+  20.0% = 4 point metrics only; monte-carlo 8.3% = Simulator one).
+
+Agent-daf-v03-publishprep-9d41 Status: active
+Completed session: 0.3.2 release-prep band + the utilization-flag docs lane (chore/release-0.3.2)
+UTC: 2026-10-25T02:20:Z
+
+Released files:
+- Cargo.toml, theDAF.toml — workspace band 0.3.1 → 0.3.2.
+- crates/*/Cargo.toml — the 16 intra-workspace version reqs 0.3.1 → 0.3.2.
+- Cargo.lock — the 9 daf-* package rows → 0.3.2 (no dependency-graph change;
+  thesix stays =0.5.0; pure text edit, tomllib-verified).
+- CHANGELOG.md — [Unreleased] promoted to [0.3.2] (2026-10-25); [0.3.1]
+  dated 2026-10-20 (crates.io API: 11:40–11:42 UTC); the 0.3.1-describing
+  tenant-before-pool bullet moved under [0.3.1]; the stale 0.1.0-era
+  crates.io-metadata bullets re-homed into the lower 0.1.0-era Unreleased
+  section (they no longer sit under the current band).
+
+Local gates run (NO cargo/rustc anywhere on this lane — the publish
+window is the owner's; every Rust verdict transfers to CI):
+- Semver scan of the post-#50 delta vs the published 0.3.1: only
+  crates/daf-core/src/generic/{macros,access}.rs changed (+ CHANGELOG/
+  SESSION); no new public symbol (typed_access_row pre-existed on the
+  published 0.3.1), no signature or macro-grammar change, Default bound
+  relaxed — verdict: patch band, 0.3.2, no 0.4.0 and no facade removal.
+- The 16 intra-workspace version reqs + 9 lock rows + 2 manifest rows
+  verified by scripted grep counts (16/9/2) and tomllib parse of both
+  TOMLs.
+
+Agent-daf-kit-law-9f2c Status: active
+Completed session: seam-law audit + access-kit adoption (feat/daf-generic-core-0-3)
+UTC: 2026-10-25T00:28:17.422702+00:00
+
+Released files:
+- crates/daf-core/src/generic/macros.rs — declaration macros wrap the
+  hand-written access adapters (QueryAccess / MutationAccess) instead of
+  re-authoring the JSON boundary; daf_row! delegates to typed_access_row.
+- crates/daf-core/src/generic/access.rs — dead `duplicate` shadow loop in
+  DomainDataAccess::new removed; unused std::any::Any import + trailing
+  no-op const removed; 0.3.1 pool-ordering comment restored.
+- CHANGELOG.md, SESSION.md.
+
+Local gates run:
+- python scripts/power_of_ten_rust.py — green (pure; no cargo/rustc on
+  this box, even as --check: CI owns the Rust verdicts on the pushed head).
+- Brace/token balance sanity on both edited .rs files.
+- CI on the first pushed head (4473966): rust-test green; rust-lint +
+  power-of-ten-rust red on exactly one fmt diff (a missing final
+  newline in macros.rs) — repaired by 608a486 (style) and re-pushed;
+  the re-run's verdict is CI's.
+- Rust fmt/clippy/test NOT run locally (box rule); the branch's own
+  prior gates (fmt/clippy/test at cde42ab) remain the baseline.
+
+Seam-law audit record (branch audit, feat/daf-generic-core-0-3):
+- Re-export-only seam: COMPLIANT — crates/daf-core/src/generic/mod.rs is
+  a pure `pub mod` + `pub use` barrel; zero logic. Any logic landing
+  there in a later wave is a violation.
+- Extraction-at-birth: VIOLATION FOUND AND FIXED — the JSON boundary
+  (route refusal, argument decode, replay ordering, output encode) was
+  authored twice: once in access.rs, once inline in daf_query!/
+  daf_mutation! (the encode mapping at 5 sites; the route/kind refusal
+  strings at 7+5 sites). Macros now wrap the single-authored adapters.
+  Below-threshold residue (2-3 copies): the replay flow hand-authored in
+  MutationAccess + one macro arm, the "not served by this policy"
+  registry denial (2 copies in DomainDataAccess), and the idempotency
+  slot debug_assert (3 copies; the per-function assertion-density gate
+  requires it at each non-const generated fn).
+- One author per type: NO same-shape twin found on the branch. The
+  legacy 0.2 `QueryInfo` vs `generic::QueryInfo` is a NAME shadow across
+  the two planes (different shapes, deliberate 0.2 bridge), not a wire
+  twin; the legacy copy carries no deprecation note unlike its siblings
+  (UserId / Algorithm / Authorizer) — disposition left to the owner.
+
+Agent-daf-generic-core-b7c2 Status: active
+Completed session: daf_generic_core_0_3
+UTC: 2026-10-20T11:26:46.391752+00:00
+
+Released files:
+- crates/daf-core/src/generic/*
+- crates/daf-core/tests/generic_tests.rs, macro_tests.rs, policy_access_tests.rs
+- workspace/package versions and lockfile
+- theDAF.toml, CHANGELOG.md, scripts/power_of_ten_rust.py
+
+Local gates run:
+- tenant-before-pool regression, generic seam, macro, policy and 0.2 bridge tests.
+
+- cargo fmt --all --check equivalent (cargo fmt then check)
+- cargo clippy --workspace --all-targets --all-features -- -D warnings
+- cargo test --workspace --offline
+- python scripts/power_of_ten_rust.py
+- uv run pytest tests/ -q before the deprecation patch; the patch only carries
+  allow(deprecated) at the legacy bridge and no Python-facing code change.
+
+Agent-daf-generic-core-b7c2 Status: active
+
+Claim: crates/daf-core/src/generic/**, crates/daf-core/src/lib.rs,
+crates/daf-core/tests/generic_tests.rs, crates/daf-core/tests/macro_tests.rs,
+crates/*/Cargo.toml, theDAF.toml, CHANGELOG.md, SESSION.md.
+
+Files just released: none yet.
+Next intended files: none until implementation/verification completes.
 # Session Log
 
 ## Session 001 - 2026-08-13

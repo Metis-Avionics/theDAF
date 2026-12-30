@@ -1,0 +1,57 @@
+[package]
+name = "daf-crypto"
+# 0.3.5 band: carries the `thesix =0.6.2` row to the index (see the
+# workspace Cargo.toml note) so daf-messaging 0.3.4 and the tail resolve.
+version = "0.3.5"
+edition.workspace = true
+license.workspace = true
+description = "ML-KEM/ML-DSA sealed-envelope authority for the Data Access Factory (DAF)"
+repository.workspace = true
+keywords = ["cryptography", "pqc", "ml-kem", "ml-dsa"]
+
+[dependencies]
+thesix.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# Certificate/identity authority (ML-DSA-65 internal CA): certificate material
+# assembly + PKCS8/SPKI/PEM codecs. The transport wiring stays in daf-http;
+# this crate is sync and `#![forbid(unsafe_code)]`, dependency-minimal
+# (machete enforces: every declaration below is used).
+rcgen.workspace = true
+aws-lc-rs.workspace = true
+rustls-pki-types.workspace = true
+base64.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
+# docs.rs posture (2026-12-15 decision, verified): the all-features rustdoc
+# build with `-D warnings` passes locally for the whole workspace, and the only
+# optional feature dependencies (loom, token-bucket toggle) are pure Rust — so
+# the docs.rs build renders with all features.
+#
+# daf-crypto / aws-lc-sys feasibility (the known docs.rs C-build risk), verified
+# against the pinned aws-lc-rs 1.20.0 -> aws-lc-sys 0.48.0:
+#   * NASM is a WINDOWS-ONLY requirement in 0.48.0 (use_prebuilt_nasm gates on
+#     target_os == "windows") — no nasm needed on docs.rs's Linux builder, and
+#     none exists on this verification machine (checked).
+#   * The default Linux build path is the CC builder (verified: "Building with:
+#     CC" in the local build output; cmake is only an opt-in via
+#     AWS_LC_SYS_CMAKE_BUILDER, and the FIPS module is the only lane needing
+#     Go — not built here). Bindings ship pregenerated, so bindgen is not a
+#     build-time dependency.
+#   * Local verification ran green end to end on this machine's toolchain
+#     (gcc via cc, pip cmake 4.5.1 present but not required by the default
+#     path): libaws_lc_0_48_0_crypto.a produced; strict all-features docs and
+#     the full test suite pass.
+#   * Residual risk: a future aws-lc-sys regression on docs.rs's builder image
+#     would fail THIS crate's docs page only (the dependency is unconditional,
+#     so there is no all-features-vs-default knob to fall back to). Mitigation:
+#     the exact pin keeps the regression bisectable, and the batch's
+#     thin-patch doctrine (scripts/publish_crates_io.sh) covers a post-publish
+#     doc fix landing at the next version bump.
+[package.metadata.docs.rs]
+all-features = true

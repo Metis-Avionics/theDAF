@@ -1,3 +1,5 @@
+//! Fibonacci algorithm proofs (legacy adapter surface).
+#![allow(deprecated)]
 use std::sync::Arc;
 
 use daf_algorithms::FibonacciDP;

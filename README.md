@@ -51,13 +51,13 @@ Transport (FastAPI / Axum / FFI)
 
 | Crate | Responsibility |
 |-------|----------------|
-| `daf-core` | Traits, errors, contracts (`Repository`, `Cache`, `Algorithm`, `Authorizer`) |
-| `daf-application` | `DataAccess` orchestrator with generation tracking, prefix invalidation, re-auth on cache hit |
-| `daf-cache` | `MemoryCache` with terminal-only prefix trie, LRU eviction, DFS/BFS/A* traversal; `MokaCache` (L2), `RedisCache` (L3 stub), `PostgresCache` (L4 stub), `HierarchicalCache` (L1→L2→L3→L4 miss propagation) |
+| `daf-core` | Traits, errors, contracts (`Repository`, `Algorithm`, `Authorizer`); native `DafCache` = `thesix::CacheManager<String, DafCacheValue, thesix::StrictPolicy>`; PQC re-export (`thesix::crypto`) |
+| `daf-application` | `DataAccess` orchestrator with generation tracking, generation-based invalidation, re-auth on cache hit, ML-DSA-signed projections and `_daf_gen` when a `Keyring` is configured |
+| `thesix` (sibling `../theSix`) | Generation authority + six-tier `CacheManager` (L0..L5) with `StrictPolicy`; native ML-KEM (FIPS-203) / ML-DSA (FIPS-204) in `thesix::crypto`; `bump_generation`/`invalidate_resource` |
 | `daf-repository` | `MemoryRepository` with CAS (`try_update` / `try_delete`) |
 | `daf-algorithms` | `FibonacciDP` demonstrating memoization and stats |
 | `daf-runtime` | Tokio runtime configuration |
-| `daf-messaging` | Async message processing |
+| `daf-messaging` | Secure messaging: ML-KEM key establishment + ML-DSA sign/verify over sealed payloads (`thesix::crypto`) |
 | `daf-http` | Axum router translating HTTP to `DataAccess` |
 | `daf-ffi` | C-compatible ABI with opaque pointers and stable error codes |
 
@@ -72,13 +72,29 @@ cargo add daf-core
 
 Automated, rate-limit-aware publishing is handled by `scripts/publish_crates_io.sh`.
 
+### Building with the `theSix` sibling
+
+`thesix 0.6.0` (the generation authority, native cache, and PQC backend) is
+developed side-by-side with this workspace. The manifest resolves it as
+`path = "../theSix"` with an exact `version = "=0.6.0"` pin, so a local checkout
+needs the sibling at `/path/to/theSix` next to `/path/to/theDAF`:
+
+```bash
+git clone https://github.com/Metis-Avionics/theSix ../theSix
+cargo build --workspace
+```
+
+The sibling must carry the 0.6.0 PQC/cache work; upstream `main` is still
+0.5.0. Once `thesix 0.6.0` is published, the path dependency can be dropped and
+the `=0.6.0` pin resolves from crates.io unchanged.
+
 ### Rust invariants enforced by the type system
 
 - `Generation` is an explicit enum (`Missing` / `Valid(u64)`), preventing the Python sentinel-`0` conflation.
 - Cache keys are a pure function of canonical JSON + SHA-256 + user context.
 - `QueryResult` / `MutationResult` carry typed error envelopes while preserving the external `Option<String>` shape for ABI compatibility.
 - Per-resource `tokio::sync::Mutex` lock striping bounds concurrency state.
-- No `static mut`, no `unsafe` outside `daf-cache`’s trie, no panics across FFI.
+- No `static mut`, no `unsafe` in safe crates, no panics across FFI; `thesix` is `forbid(unsafe)` and the PQC path is panic-free.
 
 ## Python Implementation (Reference)
 

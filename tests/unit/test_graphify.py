@@ -150,11 +150,35 @@ class TestGraphifySchemaValidation:
         with pytest.raises(RuntimeError, match="'id' must be a non-empty string"):
             _validate_graph_schema({"nodes": [{"id": 123, "source_file": "x.py"}]})
 
-    def test_source_file_must_be_non_empty_string(self) -> None:
+    def test_symbol_node_empty_source_file_is_accepted(self) -> None:
+        # graphify's real extract emits symbol nodes (types, traits,
+        # macros — 394/1811 measured fresh, 392/1809 in the committed
+        # snapshot) with `source_file: ""`; the empty string is the
+        # tool's marker for "not file-backed". It must pass validation.
+        _validate_graph_schema({
+            "nodes": [{"id": "x_hashmap", "label": "HashMap", "source_file": ""}]
+        })
+
+    def test_source_file_must_be_string_type(self) -> None:
+        # A non-string source_file is corruption; only the type is
+        # enforced — tracing uses exact-equality path matching, so an
+        # empty string never matches a changed file, and a module node
+        # that lost its real path surfaces in the _canonical_node_id
+        # fallback warning.
         with pytest.raises(
-            RuntimeError, match="'source_file' must be a non-empty string"
+            RuntimeError, match="'source_file', when present, must be a string"
         ):
-            _validate_graph_schema({"nodes": [{"id": "x", "source_file": ""}]})
+            _validate_graph_schema({"nodes": [{"id": "x", "source_file": 123}]})
+
+    def test_symbol_node_without_source_file_key_and_real_node_alongside(self) -> None:
+        # The measured snapshot shape: symbol nodes carry the empty
+        # string; module/file nodes carry real paths. Both coexist.
+        _validate_graph_schema({
+            "nodes": [
+                {"id": "m", "source_file": "src/daf/core/access.py"},
+                {"id": "s", "label": "Arc", "source_file": ""},
+            ]
+        })
 
     def test_duplicate_node_ids(self) -> None:
         with pytest.raises(RuntimeError, match="duplicate node ID"):

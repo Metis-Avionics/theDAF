@@ -1,3 +1,10 @@
+//! A striped lock registry over named resources.
+//!
+//! Algorithms that may contend on the same resource acquire the `resource_id`'s
+//! stripe (hash of the name, 16 stripes) before mutating, so cross-task work on
+//! one resource serializes without a global lock. Deliberately NOT a dependency
+//! ordering device: a resource lock must not be held while a different
+//! resource's lock is awaited.
 use std::collections::hash_map::DefaultHasher;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -7,6 +14,7 @@ use tokio::sync::Mutex;
 
 const NUM_STRIPES: usize = 16;
 
+/// The striped lock set. Share one per process (see `LockRegistry::global`).
 #[derive(Debug)]
 pub struct LockRegistry {
     stripes: [Mutex<()>; NUM_STRIPES],
@@ -14,6 +22,7 @@ pub struct LockRegistry {
 }
 
 impl LockRegistry {
+    /// Sixteen fresh stripes plus the guard-id counter.
     pub fn new() -> Self {
         Self {
             stripes: std::array::from_fn(|_| Mutex::new(())),
@@ -21,6 +30,9 @@ impl LockRegistry {
         }
     }
 
+    /// The process-wide registry singleton, so every call site contends on
+    /// the same stripes instead of each building a private registry that
+    /// protects nothing.
     pub fn global() -> &'static Self {
         use std::sync::OnceLock;
         static INSTANCE: OnceLock<LockRegistry> = OnceLock::new();
@@ -39,6 +51,9 @@ impl LockRegistry {
         (hasher.finish() as usize) % NUM_STRIPES
     }
 
+    /// Takes the stripe `resource_id` hashes to; the name only selects a
+    /// stripe, so two different resources on one stripe still wait on each
+    /// other (contention, not correctness, is the cost).
     pub async fn acquire(&self, resource_id: &str) -> LockGuard<'_> {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
         let idx = self.stripe_index(resource_id);
@@ -56,6 +71,7 @@ impl Default for LockRegistry {
     }
 }
 
+/// The held stripe lock, released on drop.
 pub struct LockGuard<'a> {
     _guard: tokio::sync::MutexGuard<'a, ()>,
     _id: u64,
