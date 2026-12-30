@@ -1,0 +1,31 @@
+[package]
+name = "daf-licence-issuer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Licensor-side issuance for daf-licence: ML-DSA-65 licence token issuance with a hash-chained issuance ledger, plus payment-triggered automated issuance (Stripe webhook rail, x402 rail by design). Prototype scope; the signing key it loads is a labelled prototype key — production key custody is a separate, human-gated step."
+repository = "https://github.com/Metis-Avionics/theDAF"
+keywords = ["licence", "issuance", "ml-dsa", "stripe"]
+categories = ["authentication"]
+
+# Standalone prototype workspace root, sibling of daf-licence.
+[workspace]
+
+[dependencies]
+daf-licence = { path = "../daf-licence" }
+daf-crypto = { path = "../../../../theDAF/crates/daf-crypto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+hmac = "0.12"
+thiserror = "2"
+
+[dev-dependencies]
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "forbid"

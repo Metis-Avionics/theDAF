@@ -1,0 +1,18 @@
+[package]
+name = "directus-licence-harness"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Startup licence-gate harness for the directus-rs integration: loads a licence token, verifies it against the licensor key, and prints the go / no-go decision the directus-rs binary makes before it serves. Prototype scope."
+repository = "https://github.com/Metis-Avionics/directus-rs"
+
+[workspace]
+
+[dependencies]
+daf-licence = { path = "../daf-licence" }
+daf-crypto = { path = "../../../../theDAF/crates/daf-crypto" }
+serde_json = "1"
+hex = "0.4"
+
+[lints.rust]
+unsafe_code = "forbid"

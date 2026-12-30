@@ -1,0 +1,8 @@
+{
+  "at_unix": 1798642823,
+  "buyer_email": "buyer@example.example",
+  "delivered_via": "outbox (prototype delivery surface; production: email/download)",
+  "licence_id": "lic-1798642823-e3d8d4531469db0ff66f71b1",
+  "licensee": "Example Council",
+  "payment_id": "pi_prototype_123"
+}

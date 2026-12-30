@@ -1,0 +1,33 @@
+=== build ===
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.39s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.69s
+
+=== 1. licensor keygen (PROTOTYPE key, file custody) ===
+PROTOTYPE licensor key generated: key_id=metis-licence-prototype-1 fingerprint=decd6e35b148bdf3b656e5141cabec98d71be62f17ad67fd1474730edf971c41
+private key (PKCS#8) written to /home/hatch/workspace/metis/finish/thedaf-licence-enforcement-2026-12-30/demo/work/licensor.pkcs8 — treat as a secret
+public key record written to /home/hatch/workspace/metis/finish/thedaf-licence-enforcement-2026-12-30/demo/work/licensor.pub.json
+
+=== 2. manual issuance (invoiced path) ===
+issued licence lic-1798642823-ad09bb2ef0ad40aef883b2ad to Invoiced Customer Ltd (expires unix 1806418823), ledger entry #1 hash c5f78c1576b1f60b48d76a1bf53261851f5770d2bc13001527ea180261b9e81d
+token written to /home/hatch/workspace/metis/finish/thedaf-licence-enforcement-2026-12-30/demo/work/manual.token.json
+
+=== 3. manual token through the directus-rs licence gate ===
+directus-rs licence gate: licence lic-1798642823-ad09bb2ef0ad40aef883b2ad (Invoiced Customer Ltd) state VALID — starting the service
+
+=== 4. mock Stripe webhook -> automated issuance ===
+Stripe-Signature: t=1798642823,v1=ac3d02d6d194cf0722e026828e4c7b243dc56e07eb05e84973da178e6684e3ac
+payment verified; licence lic-1798642823-e3d8d4531469db0ff66f71b1 issued to Example Council and delivered to the outbox (ledger entry #2)
+
+=== 5. the webhook-issued token through the directus-rs licence gate ===
+delivered token: /home/hatch/workspace/metis/finish/thedaf-licence-enforcement-2026-12-30/demo/work/service/outbox/lic-1798642823-e3d8d4531469db0ff66f71b1.token.json
+directus-rs licence gate: licence lic-1798642823-e3d8d4531469db0ff66f71b1 (Example Council) state VALID — starting the service
+
+=== 6. webhook replay (Stripe retries the same delivery) ===
+webhook replay: payment already issued against; original licence lic-1798642823-e3d8d4531469db0ff66f71b1 stands, no new issuance
+
+=== 7. issuance ledger (hash chain verified on open) ===
+issuance ledger: 2 entries, hash chain verified
+#1 lic-1798642823-ad09bb2ef0ad40aef883b2ad licensee=Invoiced Customer Ltd scope=[directus-rs] channel=manual payment=- issued=1798642823 expires=1806418823 hash=c5f78c1576b1f60b48d76a1bf53261851f5770d2bc13001527ea180261b9e81d
+#2 lic-1798642823-e3d8d4531469db0ff66f71b1 licensee=Example Council scope=[directus-rs] channel=stripe payment=pi_prototype_123 issued=1798642823 expires=1830178823 hash=efb107f98aa92efe116dd5c7bf6a4be0a7e434626d85efc568442489a59622ca
+
+=== demo complete ===
