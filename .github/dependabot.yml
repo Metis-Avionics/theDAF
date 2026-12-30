@@ -1,0 +1,62 @@
+# Dependabot config for theDAF — PROPOSED (new file: no dependabot.yml
+# exists in any local theDAF tree as of 2026-12-29; see NOTES.md).
+# Target path on GitHub: .github/dependabot.yml in Metis-Avionics/theDAF
+# (the daf-ts tree lives under daf-ts/ in that repo, per the diagnosis
+# pack: the failing grouped updates were "for daf-ts").
+#
+# Fix: the previous single grouped npm_and_yarn update spanned daf-ts
+# root + apps/web + packages/daf in ONE PR, with the next-auth/@auth/core
+# major chain inside it, and the Dependabot job itself failed
+# (2026-12-26, updates #1825391932/#1825391933). Split per directory —
+# one update entry per directory (Dependabot rejects duplicate
+# directory entries), and within apps/web the auth chain is its own
+# GROUP, which Dependabot raises as its own PR, so its major-line
+# bumps can be reviewed/landed (or closed) without stalling every
+# other npm security update.
+version: 2
+updates:
+  # daf-ts workspace root (turbo / typescript tooling)
+  - package-ecosystem: "npm"
+    directory: "/daf-ts"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      daf-ts-root-tooling:
+        patterns:
+          - "turbo"
+          - "typescript"
+
+  # apps/web — auth chain in its own group (= its own PR); the rest of
+  # the app in a second group; anything unmatched gets its own PR.
+  # Local evidence (~/workspace/metis/daf-ts/apps/web/package.json):
+  #   "next-auth": "5.0.0-beta.25", "@auth/prisma-adapter": "^2.7.2"
+  # (@auth/core arrives transitively via next-auth; the @auth/*
+  # pattern catches it if/when it becomes a direct dependency.)
+  - package-ecosystem: "npm"
+    directory: "/daf-ts/apps/web"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      auth-chain:
+        patterns:
+          - "next-auth"
+          - "@auth/*"
+      web-app-dependencies:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "next-auth"
+          - "@auth/*"
+
+  # packages/daf — the @metis/daf SDK package, separate from the app
+  - package-ecosystem: "npm"
+    directory: "/daf-ts/packages/daf"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    groups:
+      daf-sdk-dependencies:
+        patterns:
+          - "*"
