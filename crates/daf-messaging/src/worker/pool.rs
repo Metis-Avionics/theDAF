@@ -1117,12 +1117,26 @@ impl WorkerPool {
     /// The most recent persistence failure, if any. `None` when no store
     /// is attached or the last save succeeded.
     pub fn persistence_error(&self) -> Option<PoolStoreError> {
-        self.persistence.lock().ok().and_then(|slot| slot.clone())
+        let error = self.persistence.lock().ok().and_then(|slot| slot.clone());
+        // Invariant: a save (and so a save failure) can only have happened
+        // when a store is attached — saves are issued only from the
+        // store-backed mutation path.
+        debug_assert!(
+            error.is_none() || self.store.is_some(),
+            "persistence error recorded with no store attached"
+        );
+        error
     }
 
     /// What the attached store held at construction (`with_store` only):
     /// how many queued / in-flight / dead-letter entries were restored.
     pub fn restore_report(&self) -> Option<RestoreReport> {
+        // Invariant: a report is produced only by `with_store`, the one
+        // constructor that attaches a store.
+        debug_assert!(
+            self.restore_report.is_none() || self.store.is_some(),
+            "restore report present with no store attached"
+        );
         self.restore_report
     }
 
