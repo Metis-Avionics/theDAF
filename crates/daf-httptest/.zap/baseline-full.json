@@ -1,0 +1,12 @@
+{
+  "schema": "mitred.findings/v1",
+  "generated_at": "2026-12-16T00:00:00Z",
+  "tool": "zap",
+  "scan_kind": "active",
+  "target_ref": "https://127.0.0.1:8059",
+  "scan_meta": {
+    "note": "the accepted noise floor for the weekly strict ZAP gate",
+    "policy": "extend by PR only: every fingerprint here was triaged as accepted (documented posture quirks or hygiene-class alerts on an API-only deterministic loopback surface). Never delete silently. Baseline starts EMPTY by design — the first strict run surfaces what ZAP considers the noise floor of this build's posture; triage moves entries here with a reviewed PR."
+  },
+  "observations": []
+}

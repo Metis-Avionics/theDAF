@@ -1,0 +1,19 @@
+{
+  "schema": "mitred.findings/v0",
+  "generated_at": "not-a-timestamp",
+  "tool": "excel",
+  "scan_kind": "both",
+  "target_ref": "ftp://127.0.0.1:22",
+  "extra_unknown_top_level": true,
+  "observations": [
+    {
+      "id": "BAD_ID!",
+      "tool_id": "missing-title-and-severity-and-confidence",
+      "cwe_id": "CWE89",
+      "capec_id": "CAPEC-2480-1",
+      "attack_ids": ["attack-technique-thing"],
+      "severity": "HIGH",
+      "confidence": "probably"
+    }
+  ]
+}

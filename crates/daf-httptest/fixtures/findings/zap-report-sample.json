@@ -1,0 +1,44 @@
+{
+  "@generated": "1765857600",
+  "site": [
+    {
+      "@host": "https://127.0.0.1:8059",
+      "@name": "https://127.0.0.1:8059",
+      "@port": "8059",
+      "@ssl": "true",
+      "alerts": [
+        {
+          "pluginid": "40018",
+          "name": "SQL Injection",
+          "riskcode": "3",
+          "confidence": "Medium",
+          "riskdesc": "High (Medium)",
+          "cweid": "89",
+          "solution": "<p>Do not concatenate untrusted input into SQL statements.</p>",
+          "instances": [
+            {
+              "uri": "https://127.0.0.1:8059/scan-probe?name=probe-1",
+              "method": "GET",
+              "param": "name",
+              "evidence": "'"
+            }
+          ]
+        },
+        {
+          "pluginid": "10015",
+          "name": "Incomplete or no cache-set and no-cache pragma header in HTTP response",
+          "riskcode": "1",
+          "confidence": "Low",
+          "riskdesc": "Low (Low)",
+          "cweid": "",
+          "instances": [
+            {
+              "uri": "https://127.0.0.1:8059/healthz",
+              "method": "GET"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

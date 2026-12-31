@@ -633,6 +633,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "daf-httptest"
+version = "0.3.4"
+dependencies = [
+ "axum",
+ "daf-application",
+ "daf-core",
+ "daf-crypto",
+ "daf-http",
+ "daf-messaging",
+ "daf-repository",
+ "hyper",
+ "hyper-util",
+ "jiff",
+ "rcgen",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
 name = "daf-messaging"
 version = "0.3.4"
 dependencies = [

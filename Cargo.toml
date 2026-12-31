@@ -15,6 +15,13 @@ members = [
     "crates/daf-http",
     "crates/daf-ffi",
     "crates/daf-agents",
+    # The findings-v1 lane's test harness (NOT a published crate): boots the
+    # daf-http TLS edge in-process on a reserved loopback address of record,
+    # and owns the security lane's mitred.findings/v1 emission seam. The
+    # harness consumes daf-http/daf-crypto public exports only — the scanner-
+    # fixture seam lives HERE so the POT-RATCHET lane's edits to daf-crypto/
+    # daf-http/daf-agents sources never collide with the scanner lane.
+    "crates/daf-httptest",
 ]
 
 [workspace.lints.rust]

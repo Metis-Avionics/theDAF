@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://directus-rs.invalid/scanning/findings-schema-v1.json#",
+  "title": "mitred.findings/v1",
+  "description": "Schema v1 of the directus-rs security-scanning findings — the CONTRACT that every scanner (OWASP ZAP, Nuclei, sqlmap) is normalized into before it may go anywhere else. Version is pinned in living.toml ([scanning].schema = 'mitred.findings/v1'); breaking the shape is a schema-version bump (v2), never a silent mutation.\n\nDestined consumers: the MITRED knowledge ontology (mitred-scanners / mitred-ingest define their own edges on top) — this file defines the contract, NOT the consumer. See x-mitred-ontology for the edge semantics. See x-mitred-mapping for the per-tool normalization rules (this is what makes findings ontology-loadable: TESTED_BY edges come from scans run, EXPLOITS/observations from findings).",
+  "type": "object",
+  "required": ["schema", "generated_at", "tool", "scan_kind", "target_ref", "observations"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "mitred.findings/v1",
+      "description": "Schema/version self-identifier. Validator rejects any other value — files are ontology-loadable only when their version is explicit."
+    },
+    "generated_at": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$",
+      "description": "UTC RFC3339 instant (seconds precision, trailing Z) of normalization — when the findings file was EMITTED from raw tool output, not when the scan started."
+    },
+    "tool": {
+      "enum": ["zap", "nuclei", "sqlmap", "aggregate"],
+      "description": "Which scanner produced the observations. 'aggregate' is reserved for the FINDINGS CI job's merged artifact (findings-all.json), whose observations keep their per-tool fields intact."
+    },
+    "scan_kind": {
+      "enum": ["passive", "active"],
+      "description": "Passive = observation-only posture (ZAP baseline scan: traffic is analyzed, no intrusive probes sent; Nuclei with only non-intrusive tag filters on PR). Active = the scanner actively manipulated the target (ZAP full/active scan, Nuclei weekly with intrusive templates allowed, sqlmap always). This distinction is load-bearing for the ontology: active-scan observations assert exploitability against the seeded fixture; passive-scan observations assert surface properties only."
+    },
+    "target_ref": {
+      "type": "string",
+      "pattern": "^https?://[0-9.]+:[0-9]+$",
+      "description": "The scanned target origin, e.g. 'http://127.0.0.1:8057' (the scan-target bootstrap URL, cargo xtask scan-target). Loopback-only: findings never name a shared/production instance."
+    },
+    "scan_meta": {
+      "type": "object",
+      "description": "Provenance of the scan that produced these observations (optional but expected in CI output). TESTED_BY edges need this: which tool version, which rule/template corpus, which workflow run. All values are strings.",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "examples": [
+        {
+          "nuclei_version": "3.11.1",
+          "templates_commit": "c57c4bb23c52adb11b48acdd986c830d02aca771",
+          "workflow_run": "security.yml",
+          "tag_filter": "cve,cve2024,cve2025,cve2026,exposure,misconfig"
+        }
+      ]
+    },
+    "observations": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/observation"
+      },
+      "description": "Zero or more normalized findings. An empty array is a valid result (clean scan) — a scan result is never allowed to be ABSENT; absence of tool output with a present, empty findings artifact is loud by construction."
+    }
+  },
+  "$defs": {
+    "observation": {
+      "type": "object",
+      "required": ["id", "title", "tool_id", "severity", "confidence"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]*$",
+          "description": "Stable kebab-case id for this observation, derived deterministically from tool ids (see x-mitred-mapping): e.g. 'zap-40018', 'nuclei-cve-2024-1234', 'sqlmap-boolean-blind-items-blog-posts-title'. Ontology consumers key on (tool, id) or on the template/tool ids below."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Human title as the tool named it (alert name / template title / injection technique title) — verbatim, never paraphrased."
+        },
+        "tool_id": {
+          "type": "string",
+          "description": "The tool's own identifier for the finding class: ZAP pluginid (e.g. '40018'), Nuclei template-id (e.g. 'CVE-2024-1234'), sqlmap technique class (e.g. 'boolean-blind'). This is the join key into the tool's own knowledge corpus."
+        },
+        "severity": {
+          "enum": ["critical", "high", "medium", "low", "info", "unknown"],
+          "description": "Normalized severity. Mapping: ZAP riskcode 3->high 2->medium 1->low 0->info; Nuclei template info.severity verbatim (critical/high/medium/low/info); sqlmap confirmed injectable -> 'high' (policy mapping, see x-mitred-mapping: a CONFIRMED injection technique against the exposed surface floors at high — sqlmap itself emits no severity). 'unknown' is legal only when the tool emitted no severity signal."
+        },
+        "confidence": {
+          "enum": ["high", "medium", "low", "unknown", "false-positive"],
+          "description": "Normalized confidence. Mapping: ZAP confidence 3->high 2->medium 1->low, or literal High/Medium/Low/False Positive; Nuclei -> 'high' default (a template matcher matched a live response) unless template metadata says otherwise; sqlmap -> 'high' (batch mode confirms by automated verification rounds)."
+        },
+        "cwe_id": {
+          "type": "string",
+          "pattern": "^CWE-[0-9]+$",
+          "description": "CWE id, normalized to 'CWE-<n>'. Sources: Nuclei template info.classification.cwe-id (authoritative); ZAP alert cweid (integer string). Optional — only populated from the tool's own metadata, never inferred by the normalizer."
+        },
+        "capec_id": {
+          "type": "string",
+          "pattern": "^CAPEC-[0-9]+$",
+          "description": "CAPEC id, normalized to 'CAPEC-<n>'. Sources: Nuclei template info.classification.capec-id. ZAP does not emit CAPEC (its corpus carries CWE/WASC); sqlmap emits neither — the technique class in tool_id carries the mapping burden (documented in x-mitred-mapping)."
+        },
+        "attack_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^T[0-9]{4}(?:\\.[0-9]{3})?$"
+          },
+          "description": "ATT&CK technique ids (Enterprise, sub-technique form T1234/T1234.001) — populated ONLY from explicit tool-provided ATT&CK references (Nuclei reference URLs on attack.mitre.org extract deterministically as .../techniques/T<id>). No normalizer-side CAPEC->ATT&CK inference: cross-walk is the ontology layer's job (mitred ingest), and this contract deliberately leaves the field narrow."
+        },
+        "template_id": {
+          "type": "string",
+          "description": "Nuclei template-id verbatim (duplicates tool_id for nuclei findings; absent otherwise). Kept as an explicit field because template_id is the pinned-corpus join for TESTED_BY edges."
+        },
+        "request_excerpt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The minimal request/response evidence the tool recorded (ZAP alert instance uri+method+param+attack; Nuclei matched-at + curl-command; sqlmap injection point line + payload). Excerpt = at most ~10 lines / 2000 chars; the normalizer truncates deterministically. Never store secrets — the token is a fixture token, but redact anyway."
+        },
+        "remediation_ref": {
+          "type": "string",
+          "description": "Where the fix guidance lives, when the tool provides one verbatim (ZAP solution text is normalized to a short reference line, not copied wholesale). Optional; tools that do not emit remediation leave it absent."
+        }
+      }
+    }
+  },
+  "x-mitred-mapping": {
+    "contract": "Normalizers (scripts/security/normalize_findings.py) map each tool's raw output onto this schema with these deterministic rules; CI validates every emitted file against this schema (scripts/security/validate_findings.py). The ontology layer (MITRED) may only ADD derived knowledge (ATT&CK cross-walk, tested-by/exploit edges); it may not re-shape these fields.",
+    "nuclei": {
+      "input": "nuclei -j -o results.jsonl (JSONL, one event per finding)",
+      "id": "lower(tool_id) kebab-cased: 'nuclei-' + template-id with '.'/'_'/'_' -> '-'",
+      "tool_id": "result['template-id'] (or result['template_id'] for older cores) verbatim",
+      "title": "result.info.name verbatim",
+      "severity": "result.info.severity verbatim (nuclei enum already matches)",
+      "confidence": "'high' — a JSONL result line means a live matcher hit; no synthetic downgrade",
+      "cwe_id": "result.info.classification['cwe-id'] single value -> 'CWE-<n>'",
+      "capec_id": "result.info.classification['capec-id'] single -> 'CAPEC-<n>'",
+      "attack_ids": "scan result.info.classification['reference'] + top-level reference entries for URLs matching regex '^https://attack\\.mitre\\.org/techniques/T(\\d{4})(\\.\\d{3})?/?$' -> 'T\\1\\2'",
+      "template_id": "result['template-id'] verbatim",
+      "request_excerpt": "'matched-at' + 'curl-command' joined; truncated at 2000 chars",
+      "remediation_ref": "result.info['remediation'] when present, else absent",
+      "scan_kind": "passive on PR runs (only -exclude-tags intrusive,dos,fuzz), active on weekly runs"
+    },
+    "zap": {
+      "input": "zap-baseline.py -J zap-report.json (report JSON: site[].alerts[])",
+      "id": "'zap-' + pluginid",
+      "tool_id": "alert.pluginid verbatim",
+      "title": "alert.name verbatim",
+      "severity": "riskcode: '3'->high '2'->medium '1'->low '0'->info",
+      "confidence": "confidence '3'->high '2'->medium '1'->low; string forms High/Medium/Low/'False Positive' mapped lowercase",
+      "cwe_id": "alert.cweid integer -> 'CWE-<int>' (absent when cweid is empty)",
+      "capec_id": "absent — ZAP corpus exposes CWE/WASC only (wascid intentionally dropped: WASC is retired; carry in request_excerpt if ever needed)",
+      "attack_ids": "absent — ZAP does not emit ATT&CK references",
+      "request_excerpt": "first alert instance: 'uri + method + param' (+ evidence when present); truncated at 2000 chars",
+      "remediation_ref": "first 200 chars of alert.solution when present, else absent",
+      "scan_kind": "zap baseline scan -> passive; zap full scan -> active"
+    },
+    "sqlmap": {
+      "input": "sqlmap stdout log (batch run over the scan-endpoints manifest)",
+      "id": "'sqlmap-' + kebab(technique) + '-' + kebab(target path fragment + param)",
+      "tool_id": "technique class from the log block ('Type:' line) -> one of boolean-blind/error-blind/union/time-blind/stacked/unknown",
+      "title": "sqlmap block 'Title:' verbatim",
+      "severity": "confirmed injectable -> 'high' (POLICY: a CONFIRMED injection technique against the exposed surface floors at high; sqlmap emits no severity of its own — the ontology layer may re-grade via its own risk model, this field carries the scanner's floor)",
+      "confidence": "'high' (batch mode's automated verification must pass for a block to be emitted)",
+      "cwe_id": "'CWE-89' when technique is one of boolean-blind/error-blind/union/time-blind/stacked (the injection itself is SQL injection by construction); absent for 'unknown'",
+      "capec_id": "absent — sqlmap does not classify attacks (documented; ontology attaches CAPEC-66 SQLi and CWE via its own cross-walk)",
+      "attack_ids": "absent — sqlmap does not reference ATT&CK",
+      "request_excerpt": "'target URL + Parameter: + Payload:' lines of the block; truncated at 2000 chars",
+      "remediation_ref": "absent",
+      "scan_kind": "active (always — sqlmap actively probes)"
+    },
+    "aggregate": {
+      "input": "findings-<tool>.json artifacts from the scan jobs",
+      "rules": "tool becomes 'aggregate'; observations are concatenated in deterministic tool order [nuclei, zap, sqlmap] with their per-tool ids UNCHANGED (no rekeying); scan_kind becomes 'active' ONLY when every contributing file is active — otherwise it stays the weakest contributing kind... precisely: aggregated scan_kind = 'active' if any contributor is active (the aggregate file mixes both; the field records the most invasive posture present, per-file artifacts remain authoritative)."
+    }
+  },
+  "x-mitred-ontology": {
+    "statement": "Every finding in this schema is destined for the MITRED knowledge ontology. The edge contract (defined here as the SCANNER-side promise; mitred-scanners/mitred-ingest own the graph side):\n\n1. TESTED_BY edges: 'this CWE/CAPEC/attack technique has been exercised against directus-rs' derives from scan_meta (tool version + corpus pin: nuclei templates_commit, ZAP image digest, sqlmap version) + observation.tool_id/template_id. A finding with a template_id asserts the corpus contained a template for that weakness AND it was run against this build of the api.\n\n2. EXPLOITS / observations edges: a finding whose severity >= 'high' AND confidence == 'high' AND scan_kind == 'active' carries observation evidence (request_excerpt) — ontology consumers may treat it as an EXPLOITS-edge anchor for the mapped weakness node (CWE/CAPEC as joined by the fields in this schema). PASSIVE findings may anchor only 'surface observed' claims, never exploit claims.\n\n3. Versioning: consumers MUST reject schema != 'mitred.findings/v1' (the current pin in living.toml [scanning].schema). v2+ migrations are the contract's problem, not the ontology's.\n\n4. Consumers define their own node identity; this schema guarantees only the join keys it documents (tool_id, template_id, cwe_id, capec_id, attack_ids) plus the confidence/severity/scan_kind gates above."
+  }
+}
