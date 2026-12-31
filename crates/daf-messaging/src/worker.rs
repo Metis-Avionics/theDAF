@@ -32,6 +32,18 @@
 //! fabric is configured (the local lane is always a NAMED decision, as loud
 //! as daf-http's `PlaintextConnector`).
 //!
+//! **Durability:** the pool state machine is in-memory. The optional
+//! [`store`] seam (audit #74) persists the whole delivery state — queue,
+//! dedupe set, in-flight reservations, dead letters, counters — to a
+//! [`store::PoolStore`] after every mutation when a pool is built with
+//! [`pool::WorkerPool::with_store`], and restores it at construction:
+//! with a store attached, that state survives a restart, in-flight jobs
+//! are requeued, and a crash between a handler's run and its persisted
+//! ack redelivers the job (at-least-once; idempotency stays keyed
+//! `(producer, job_id)`). The events ring and breaker ladders are not
+//! persisted. Without a store, nothing survives a restart — see
+//! [`store`] for the full statement.
+//!
 //! **Module layout:** [`topic`] lanes, [`job`] identities/deadlines, [`envelope`]
 //! seal + codec, [`failure`] the failure taxonomy (classified through the
 //! daf-resilience `RetryClass` authority), [`hook`] the optional
@@ -67,6 +79,7 @@ pub mod loom_model;
 pub mod pool;
 pub mod registry;
 pub mod runner;
+pub mod store;
 pub mod topic;
 
 pub use config::{
@@ -89,4 +102,5 @@ pub use pool::{
 };
 pub use registry::{Registration, RegistryError, SealedJob, Worker, WorkerCx, WorkerRegistry};
 pub use runner::{PoolRunner, ShutdownLatch};
+pub use store::{FilePoolStore, MemoryPoolStore, PoolStore, PoolStoreError, RestoreReport};
 pub use topic::{JobTopic, NODE_SCHEDULE_SURFACES, ShardId, TOPIC_NAME_MAX, TopicError, TopicName};
