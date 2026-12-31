@@ -566,17 +566,16 @@ dependencies = [
 
 [[package]]
 name = "daf-core"
-version = "0.3.5"
+version = "0.4.0"
 dependencies = [
  "async-trait",
  "daf-crypto",
+ "daf-six",
  "hex",
  "jiff",
- "moka",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "sqlx",
  "thesix",
  "thiserror",
  "tokio",
@@ -675,10 +674,16 @@ dependencies = [
 
 [[package]]
 name = "daf-six"
-version = "0.3.4"
+version = "0.4.0"
 dependencies = [
+ "async-trait",
  "daf-core",
+ "daf-crypto",
+ "moka",
+ "serde",
+ "sqlx",
  "thesix",
+ "thiserror",
  "tokio",
 ]
 
