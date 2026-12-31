@@ -21,6 +21,10 @@ impl Handle {
     /// Panics if called outside a runtime context — that is tokio's
     /// contract for `tokio::runtime::Handle::current`, unchanged here.
     pub fn current() -> Self {
+        debug_assert!(
+            tokio::runtime::Handle::try_current().is_ok(),
+            "Handle::current called outside a runtime context"
+        );
         Self {
             inner: tokio::runtime::Handle::current(),
         }
@@ -63,6 +67,10 @@ impl Runtime {
     where
         F: std::future::Future,
     {
+        debug_assert!(
+            tokio::runtime::Handle::try_current().is_err(),
+            "Runtime::block_on called from inside a runtime context (tokio panics here)"
+        );
         self.inner.block_on(future)
     }
 }
