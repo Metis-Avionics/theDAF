@@ -137,7 +137,14 @@ impl FilePoolStore {
     fn tmp_path(&self) -> PathBuf {
         let mut os = self.path.clone().into_os_string();
         os.push(".tmp");
-        PathBuf::from(os)
+        let tmp = PathBuf::from(os);
+        // Postcondition: the temp path is the store path plus the suffix —
+        // never the store path itself (a save must not clobber in place).
+        debug_assert!(
+            tmp.as_os_str().len() > self.path.as_os_str().len(),
+            "tmp path must extend the store path"
+        );
+        tmp
     }
 }
 
@@ -351,6 +358,7 @@ impl PoolSnapshot {
 
 /// Serialise a dead-letter reason (tag + payload).
 fn put_why(out: &mut Vec<u8>, why: &DeadLetterWhy) {
+    let before = out.len();
     match why {
         DeadLetterWhy::Terminal { reason } => {
             out.push(0);
@@ -367,6 +375,8 @@ fn put_why(out: &mut Vec<u8>, why: &DeadLetterWhy) {
             out.push(*attempts);
         }
     }
+    // Postcondition: every arm writes at least the tag byte.
+    debug_assert!(out.len() > before, "put_why must append at least a tag");
 }
 
 /// Decode a dead-letter reason written by [`put_why`].
@@ -401,5 +411,11 @@ fn fnv1a64(bytes: &[u8]) -> u64 {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(PRIME);
     }
+    // FNV-1a specification anchor: the hash of the empty input is the
+    // offset basis itself.
+    debug_assert!(
+        !bytes.is_empty() || hash == OFFSET,
+        "FNV-1a of empty input must be the offset basis"
+    );
     hash
 }
