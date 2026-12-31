@@ -13,6 +13,15 @@
 //! consumption is idempotent keyed `(producer, job_id)` (`DedupeKey`) —
 //! replaying a producer's dispatch of a live key never double-queues.
 //!
+//! **Durability (audit #74):** the core is in-memory. A pool built with
+//! [`WorkerPool::with_store`] additionally rewrites a whole-state snapshot
+//! to a [`super::store::PoolStore`] after every mutation and restores it
+//! at construction, so queue/dedupe/dead-letter state survives a restart
+//! and in-flight jobs are requeued (at-least-once redelivery — the full
+//! statement is in [`super::store`]). A pool built with [`WorkerPool::new`]
+//! has no store and survives nothing; that is a named choice at the call
+//! site, not a default anyone drifts into.
+//!
 //! The core is a pure state machine (`&mut self` ops with pool-time
 //! injected at each call) so tests drive synthetic timelines, loom drives
 //! the transitions, and the tokio runner layer is thin glue on top.
@@ -25,6 +34,10 @@ use super::failure::JobFailure;
 use super::hook::{GenerationHook, JobCompletion};
 use super::job::{DedupeKey, JobDeadline};
 use super::registry::{RegistryError, SealedJob, WorkerRegistry};
+use super::store::{
+    DeadSnapshot, InFlightSnapshot, PoolSnapshot, PoolStore, PoolStoreError, QueuedSnapshot,
+    RestoreReport,
+};
 use super::topic::JobTopic;
 use crate::transport::TransportKind;
 use daf_crypto::Keyring;
@@ -133,6 +146,11 @@ pub enum WorkerPoolError {
     #[error("shutdown already drained")]
     /// A second drain ran after the pool already drained once.
     Drained,
+    #[error("pool store: {0}")]
+    /// The durable backing failed. A load/restore failure at construction
+    /// fails closed (see [`super::store`]); save failures during delivery
+    /// are recorded on the pool instead of returned here.
+    Store(#[from] PoolStoreError),
 }
 
 /// The claim a runner takes into the runner's ownership until resolved.
@@ -764,6 +782,109 @@ impl PoolCore {
             events_dropped: self.counters.events_dropped,
         }
     }
+
+    /// Serialise the whole delivery state (audit #74): queue, in-flight
+    /// reservations, dead letters and the monotone counters. The events
+    /// ring and the breaker ladders are runtime state and are deliberately
+    /// excluded — see [`super::store`] for the stated guarantee.
+    pub(crate) fn snapshot(&self) -> PoolSnapshot {
+        // In-flight rides a HashMap; sort by dedupe key so the snapshot is
+        // a stable function of the state, not of iteration order.
+        let mut flights: Vec<&InFlight> = self.in_flight.values().collect();
+        flights.sort_by_key(|f| f.envelope.meta.dedupe_key().to_string());
+        PoolSnapshot {
+            queued: self
+                .queue
+                .iter()
+                .map(|p| QueuedSnapshot {
+                    envelope_bytes: p.envelope.to_canonical_bytes(),
+                    ready_at_ms: p.ready_at_ms,
+                })
+                .collect(),
+            in_flight: flights
+                .into_iter()
+                .map(|f| InFlightSnapshot {
+                    envelope_bytes: f.envelope.to_canonical_bytes(),
+                    attempt: f.attempt,
+                    worker_name: f.worker_name.clone(),
+                })
+                .collect(),
+            dead: self
+                .dead
+                .iter()
+                .map(|d| DeadSnapshot {
+                    envelope_bytes: d.envelope.to_canonical_bytes(),
+                    failed_at_unix_seconds: d.failed_at_unix_seconds,
+                    why: d.why.clone(),
+                })
+                .collect(),
+            dispatches: self.counters.dispatches,
+            completed: self.counters.completed,
+            dead_lettered: self.counters.dead_lettered,
+            duplicates_suppressed: self.counters.duplicates_suppressed,
+            events_dropped: self.counters.events_dropped,
+        }
+    }
+
+    /// Restore a snapshot into a fresh core (construction-time only).
+    /// Queued jobs return as queued with their readiness times; in-flight
+    /// jobs are requeued as immediately due with their consumed attempt
+    /// count recorded on the envelope, so the attempt budget survives the
+    /// restart and the job may be delivered one more time (at-least-once —
+    /// see [`super::store`]). The dedupe set is rebuilt as queue ∪
+    /// requeued; dead letters return to their lane (their keys stay
+    /// non-live, as they were). Every envelope is decoded before any state
+    /// changes, so a corrupt snapshot restores nothing.
+    ///
+    /// # Errors
+    /// [`PoolStoreError::Corrupt`] on an undecodable envelope.
+    pub(crate) fn restore(&mut self, snap: PoolSnapshot) -> Result<RestoreReport, PoolStoreError> {
+        debug_assert!(
+            self.queue.is_empty() && self.in_flight.is_empty() && self.dead.is_empty(),
+            "restore targets a fresh core"
+        );
+        // Decode everything first: fail closed, restore nothing on error.
+        let mut queued: Vec<PendingJob> = Vec::with_capacity(snap.queued.len());
+        for q in &snap.queued {
+            queued.push(PendingJob {
+                envelope: PoolSnapshot::decode_envelope(&q.envelope_bytes)?,
+                ready_at_ms: q.ready_at_ms,
+            });
+        }
+        let mut requeued: Vec<PendingJob> = Vec::with_capacity(snap.in_flight.len());
+        for f in &snap.in_flight {
+            let mut envelope = PoolSnapshot::decode_envelope(&f.envelope_bytes)?;
+            envelope.meta.record_attempt(f.attempt);
+            requeued.push(PendingJob {
+                envelope,
+                ready_at_ms: 0,
+            });
+        }
+        let mut dead: Vec<DeadLetterEntry> = Vec::with_capacity(snap.dead.len());
+        for d in &snap.dead {
+            dead.push(DeadLetterEntry {
+                envelope: PoolSnapshot::decode_envelope(&d.envelope_bytes)?,
+                failed_at_unix_seconds: d.failed_at_unix_seconds,
+                why: d.why.clone(),
+            });
+        }
+        let report = RestoreReport {
+            queued_restored: queued.len(),
+            in_flight_requeued: requeued.len(),
+            dead_letters_restored: dead.len(),
+        };
+        for pending in queued.into_iter().chain(requeued) {
+            self.live.insert(pending.envelope.meta.dedupe_key());
+            self.queue.push_back(pending);
+        }
+        self.dead.extend(dead);
+        self.counters.dispatches = snap.dispatches;
+        self.counters.completed = snap.completed;
+        self.counters.dead_lettered = snap.dead_lettered;
+        self.counters.duplicates_suppressed = snap.duplicates_suppressed;
+        self.counters.events_dropped = snap.events_dropped;
+        Ok(report)
+    }
 }
 
 /// One queued job's fate in the bounded claim scan.
@@ -896,6 +1017,9 @@ pub struct WorkerPool {
     hook: Arc<dyn GenerationHook>,
     keys: Arc<Keyring>,
     cfg: WorkerPoolConfig,
+    store: Option<Arc<dyn PoolStore>>,
+    persistence: Arc<Mutex<Option<PoolStoreError>>>,
+    restore_report: Option<RestoreReport>,
 }
 
 impl WorkerPool {
@@ -924,7 +1048,82 @@ impl WorkerPool {
             hook,
             keys,
             cfg,
+            store: None,
+            persistence: Arc::new(Mutex::new(None)),
+            restore_report: None,
         })
+    }
+
+    /// Build a pool with a durable backing store (audit #74): any snapshot
+    /// already in the store is restored before the pool serves, and every
+    /// later mutation rewrites the snapshot. See [`super::store`] for the
+    /// guarantee this does and does not make.
+    ///
+    /// # Errors
+    /// [`WorkerPoolError`] — policy/registry violations, and
+    /// [`WorkerPoolError::Store`] when the store cannot be read or its
+    /// snapshot cannot be decoded (fail closed: starting empty over a
+    /// store that may hold live jobs would silently drop them).
+    pub fn with_store(
+        cfg: WorkerPoolConfig,
+        registry: WorkerRegistry,
+        keys: Arc<Keyring>,
+        hook: Arc<dyn GenerationHook>,
+        store: Arc<dyn PoolStore>,
+    ) -> Result<Self, WorkerPoolError> {
+        cfg.validate()?;
+        debug_assert!(
+            !registry.is_empty(),
+            "a pool over an empty registry dispatches nowhere"
+        );
+        debug_assert!(
+            !keys.key_id().is_empty(),
+            "the queue lane rides a named key"
+        );
+        let mut core = PoolCore::new(cfg.clone(), registry);
+        let restore_report = match store.load()? {
+            Some(bytes) => Some(core.restore(PoolSnapshot::from_bytes(&bytes)?)?),
+            None => None,
+        };
+        Ok(Self {
+            core: Arc::new(Mutex::new(core)),
+            hook,
+            keys,
+            cfg,
+            store: Some(store),
+            persistence: Arc::new(Mutex::new(None)),
+            restore_report,
+        })
+    }
+
+    /// Rewrite the durable snapshot after a mutation (no-op without a
+    /// store). A failed save never blocks delivery: it is recorded for
+    /// [`WorkerPool::persistence_error`] and cleared by the next
+    /// successful save — the stated tradeoff in [`super::store`].
+    fn persist(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let bytes = match self.lock_core() {
+            Ok(core) => core.snapshot().to_bytes(),
+            Err(_) => return,
+        };
+        let outcome = store.save(&bytes);
+        if let Ok(mut slot) = self.persistence.lock() {
+            *slot = outcome.err();
+        }
+    }
+
+    /// The most recent persistence failure, if any. `None` when no store
+    /// is attached or the last save succeeded.
+    pub fn persistence_error(&self) -> Option<PoolStoreError> {
+        self.persistence.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// What the attached store held at construction (`with_store` only):
+    /// how many queued / in-flight / dead-letter entries were restored.
+    pub fn restore_report(&self) -> Option<RestoreReport> {
+        self.restore_report
     }
 
     /// Lock the core (poison → typed error, never a panic escape).
@@ -963,18 +1162,33 @@ impl WorkerPool {
             !envelope.sealed.key_id.is_empty(),
             "a dispatched envelope names its sealing key"
         );
-        let mut core = self.lock_core()?;
-        core.dispatch(envelope, unix_now_seconds())
+        let outcome = {
+            let mut core = self.lock_core()?;
+            core.dispatch(envelope, unix_now_seconds())
+        };
+        if outcome.is_ok() {
+            self.persist();
+        }
+        outcome
     }
 
     /// Claim the due jobs (bounded scan). Callers drive the worker handles
     /// and resolve each claim with [`WorkerPool::complete`]/[`WorkerPool::fail`].
     pub fn claim_due(&self, now_ms: u64, now_unix: u64) -> Vec<ReservedJob> {
-        let mut core = match self.lock_core() {
-            Ok(core) => core,
-            Err(_) => return Vec::new(),
+        let reserved = {
+            let mut core = match self.lock_core() {
+                Ok(core) => core,
+                Err(_) => return Vec::new(),
+            };
+            core.claim_due(now_ms, now_unix)
         };
-        core.claim_due(now_ms, now_unix)
+        if !reserved.is_empty() {
+            // A claim is a mutation (queue -> in-flight, attempt consumed):
+            // the snapshot must show the reservation, or a restart would
+            // resurrect the job as never-claimed and lose the attempt.
+            self.persist();
+        }
+        reserved
     }
 
     /// Ack a claim (idempotent) and fire the generation hook — the
@@ -999,6 +1213,11 @@ impl WorkerPool {
                 });
             }
         }
+        let changed = matches!(outcome, CompleteOutcome::Completed(_));
+        drop(core);
+        if changed {
+            self.persist();
+        }
         Ok(outcome)
     }
 
@@ -1018,8 +1237,14 @@ impl WorkerPool {
             !claim.topic().to_string().is_empty(),
             "claims carry their lane through the failure ladder"
         );
-        let mut core = self.lock_core()?;
-        Ok(core.fail(claim, failure, now_unix, now_ms))
+        let outcome = {
+            let mut core = self.lock_core()?;
+            core.fail(claim, failure, now_unix, now_ms)
+        };
+        if !matches!(outcome, ResolvedOutcome::AlreadyResolved) {
+            self.persist();
+        }
+        Ok(outcome)
     }
 
     /// Begin graceful shutdown: dispatch closes, claims stop, in-flight
@@ -1029,6 +1254,7 @@ impl WorkerPool {
         if let Ok(mut core) = self.lock_core() {
             core.close();
         }
+        self.persist();
         debug_assert!(self.is_shutting_down(), "the close flag is sticky");
     }
 
@@ -1048,10 +1274,14 @@ impl WorkerPool {
     /// residue for durable re-dispatch (the queue lane is sealed at rest; the
     /// producer may hand these to a fresh pool unchanged).
     pub fn take_pending(&self) -> Vec<JobEnvelope> {
-        match self.lock_core() {
+        let out = match self.lock_core() {
             Ok(mut core) => core.take_pending(),
             Err(_) => Vec::new(),
+        };
+        if !out.is_empty() {
+            self.persist();
         }
+        out
     }
 
     /// Take the retained loud events (bounded log; oldest yielded to newest).
@@ -1065,10 +1295,14 @@ impl WorkerPool {
     /// Take every retained dead-letter entry (operations action). Entries
     /// carry the SEALED payload exactly as it rested in the queue.
     pub fn dead_letter_take(&self) -> Vec<DeadLetterEntry> {
-        match self.lock_core() {
+        let out = match self.lock_core() {
             Ok(mut core) => core.take_dead_letters(),
             Err(_) => Vec::new(),
+        };
+        if !out.is_empty() {
+            self.persist();
         }
+        out
     }
 
     /// The bounded metric snapshot.
