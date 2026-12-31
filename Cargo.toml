@@ -59,7 +59,10 @@ lru = "0.18"
 sha2 = "0.10"
 hex = "0.4"
 # Cache-generation authority: DAF's `Generation` wraps thesix's present-only
-# counter instead of declaring a second authority for one concept. Exact pin —
+# counter instead of declaring a second authority for one concept. Since the
+# F-1 full move (2026-12-31) the wrapper — and the whole thesix-facing cache
+# surface — is defined in daf-six; daf-core carries no thesix dependency.
+# Exact pin —
 # the wrapper's semantics follow the pinned upstream, not a range. 0.6.0 added
 # the native post-quantum surface (`thesix::crypto`, `pqc` default-on) and the
 # generation-bump/invalidate API; 0.6.1 adds the generation/continuity
@@ -123,8 +126,10 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 # version an exact match on the local sibling; `cargo publish` swaps the same
 # declaration to the registry (the path half is dev-only). Dependency order:
 # daf-resilience is the tokio-free primitives leaf (publish FIRST alongside
-# daf-crypto — it has no sibling dependencies); daf-crypto is the leaf below
-# daf-core, daf-six the façade above it; daf-agents sits at the top.
+# daf-crypto — it has no sibling dependencies); daf-crypto is a leaf; daf-six
+# sits BELOW daf-core since the F-1 full move (2026-12-31) — it defines the
+# thesix-facing cache surface and daf-core depends on it, re-exporting the
+# surface so `daf_core::…` paths are unchanged; daf-agents sits at the top.
 #
 # 0.3.5 band (2026-12-16): daf-crypto + daf-core re-publish with the six row
 # their index manifests need — the 0.3.4 index rows pinned `thesix =0.6.1`,
@@ -135,8 +140,8 @@ time = { version = "0.3", default-features = false, features = ["std"] }
 # manifests still resolve any 0.3.x peer.
 daf-resilience = { path = "crates/daf-resilience", version = "0.1.0" }
 daf-crypto = { path = "crates/daf-crypto", version = "0.3.5" }
-daf-core = { path = "crates/daf-core", version = "0.3.5" }
-daf-six = { path = "crates/daf-six", version = "0.3.4" }
+daf-core = { path = "crates/daf-core", version = "0.4.0" }
+daf-six = { path = "crates/daf-six", version = "0.4.0" }
 daf-repository = { path = "crates/daf-repository", version = "0.3.4" }
 daf-algorithms = { path = "crates/daf-algorithms", version = "0.3.4" }
 daf-runtime = { path = "crates/daf-runtime", version = "0.3.4" }

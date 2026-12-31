@@ -20,7 +20,7 @@
 
 use std::time::Duration;
 
-use daf_core::{MokaCache, PostgresCache};
+use daf_six::{MokaCache, PostgresCache};
 use thesix::CacheTier;
 
 /// Returns the configured test database URL, or prints why the Postgres

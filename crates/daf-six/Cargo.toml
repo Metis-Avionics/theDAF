@@ -1,18 +1,32 @@
 [package]
 name = "daf-six"
-version.workspace = true
+# 0.4.0 (F-1 full move, 2026-12-31): daf-six stops being a pure re-export
+# façade over daf-core and becomes the definition home of the thesix-facing
+# cache surface (Generation, DafCache/DafCacheValue/DafCacheExt, MokaCache,
+# PostgresCache, CacheError + its thesix mapping). Breaking: the crate's
+# dependency direction inverts — daf-core now depends on daf-six.
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
-description = "Thesix-facing cache façade the Data Access Factory exposes to consumers"
+description = "Thesix-facing integration crate of the Data Access Factory: defines the cache surface over thesix"
 repository.workspace = true
 keywords = ["data-access", "cache", "facade"]
 
 [dependencies]
-daf-core.workspace = true
+thesix.workspace = true
+daf-crypto.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+moka = { version = "0.12", default-features = false, features = ["sync"] }
+sqlx = { version = "0.8", default-features = false, features = ["postgres", "runtime-tokio"] }
 
 [dev-dependencies]
 tokio.workspace = true
-thesix.workspace = true
+# The façade identity tests assert daf_core's re-exports are these very
+# types; a dev-dependency cycle (daf-core depends on daf-six) is the
+# sanctioned Cargo shape for that.
+daf-core.workspace = true
 
 [lints]
 workspace = true

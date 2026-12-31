@@ -40,15 +40,16 @@ MAX_ATTEMPTS=20
 # retry/breaker authorities; EVERY daf-* consumer follows it): it publishes
 # FIRST alongside daf-crypto (daf-crypto itself depends on the sibling
 # thesix, so the resilience leaf leads the batch). `daf-crypto` precedes
-# daf-core: daf-core 0.3.2+ routes its SignedSubject / cache signing through
-# it. `daf-six` follows daf-core (pure façade over it); `daf-agents` sits at
-# the top of the graph and publishes last.
+# daf-six: daf-six's DafCacheValue carries daf-crypto's Signed/Sealed
+# entries. Since the F-1 full move (2026-12-31) `daf-six` precedes daf-core
+# — it defines the thesix-facing cache surface and daf-core depends on it;
+# `daf-agents` sits at the top of the graph and publishes last.
 # crates.io batching remains owner-deferred (recorded in the CHANGELOG).
 CRATES=(
   daf-resilience
   daf-crypto
-  daf-core
   daf-six
+  daf-core
   daf-runtime
   daf-repository
   daf-algorithms
