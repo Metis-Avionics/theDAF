@@ -1,5 +1,6 @@
-//! The façade surface mitred consumes: daf-six carries no definitions of its
-//! own — every name here is daf-core's, and the behavior flows through.
+//! The surface mitred consumes: since the F-1 full move (2026-12-31) these
+//! names are daf-six's own definitions, and daf-core re-exports them — the
+//! identity assertions below pin that the two crates name the SAME types.
 
 use daf_six::{
     CacheError, DafCache, DafCacheExt, DafCacheValue, Generation, MokaCache, cache_context,
@@ -8,7 +9,7 @@ use daf_six::{
 
 #[test]
 fn facade_types_are_daf_core_types() {
-    // daf-six re-exports daf-core's very types, not shapes of its own.
+    // daf-core re-exports daf-six's very types, not shapes of its own.
     let generation: daf_core::Generation = daf_six::Generation::default();
     assert_eq!(generation, Generation::Missing);
 
@@ -21,8 +22,9 @@ fn facade_types_are_daf_core_types() {
 
 #[test]
 fn the_cache_error_mapping_applies_through_the_facade() {
-    // The From<thesix::CacheError> mapping lives in daf-core and therefore
-    // applies verbatim to the re-exported error.
+    // The From<thesix::CacheError> mapping lives in daf-six (the orphan rule
+    // homes it with the error's definition) and therefore applies verbatim
+    // to daf-core's re-export of the error.
     let mapped: CacheError = thesix::CacheError::Miss.into();
     assert_eq!(mapped.to_string(), "cache error: cache miss");
 }
@@ -43,7 +45,7 @@ async fn facade_surface_round_trips_through_daf_six() {
     );
     assert_eq!(cache.daf_get("absent").await.unwrap(), None);
 
-    // The generation control plane is daf-core's `Generation` wrapper.
+    // The generation control plane is daf-six's `Generation` wrapper.
     let g = cache.daf_bump_generation("facade").await.unwrap();
     assert!(matches!(g, Generation::Valid(_)));
     assert_eq!(cache.daf_generation("facade").await.unwrap(), g);
