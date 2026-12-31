@@ -401,9 +401,11 @@ impl PoolCore {
             };
             let worker = registration.worker();
             let name = registration.name().to_string();
+            // No ladder for a registered worker is a broken invariant:
+            // refuse the claim, never allow it breaker-free.
             let decision = match self.ladders.get_mut(&name) {
                 Some(ladder) => ladder.may_claim(&name, now_ms),
-                None => LadderDecision::Allow,
+                None => LadderDecision::Refuse,
             };
             if matches!(decision, LadderDecision::Refuse) {
                 index += 1;
@@ -911,14 +913,22 @@ impl WorkerPool {
         hook: Arc<dyn GenerationHook>,
     ) -> Result<Self, WorkerPoolError> {
         cfg.validate()?;
-        debug_assert!(
-            !registry.is_empty(),
-            "a pool over an empty registry dispatches nowhere"
-        );
-        debug_assert!(
-            !keys.key_id().is_empty(),
-            "the queue lane rides a named key"
-        );
+        if registry.is_empty() {
+            return Err(WorkerPoolError::Config(
+                super::config::ConfigError::Policy {
+                    field: "registry",
+                    why: "a pool over an empty registry dispatches nowhere",
+                },
+            ));
+        }
+        if keys.key_id().is_empty() {
+            return Err(WorkerPoolError::Config(
+                super::config::ConfigError::Policy {
+                    field: "key_id",
+                    why: "the queue lane rides a named key",
+                },
+            ));
+        }
         Ok(Self {
             core: Arc::new(Mutex::new(PoolCore::new(cfg.clone(), registry))),
             hook,
@@ -959,10 +969,12 @@ impl WorkerPool {
         // the reserved-lane proof pins, so the wrapper pre-asserts nothing —
         // except the lane's own seal: a dispatched envelope names a sealing
         // key, like the queue lane it rides.
-        debug_assert!(
-            !envelope.sealed.key_id.is_empty(),
-            "a dispatched envelope names its sealing key"
-        );
+        if !daf_crypto::sealed_metadata_is_minted_shape(&envelope.sealed) {
+            return Err(WorkerDispatchError::EnvelopeIdentityMismatch {
+                sealed: envelope.sealed.key_id.clone(),
+                fabric: self.keys.key_id().to_string(),
+            });
+        }
         let mut core = self.lock_core()?;
         core.dispatch(envelope, unix_now_seconds())
     }
@@ -1133,8 +1145,11 @@ impl WorkerPool {
 /// Unix-seconds now (the injected-clock pure core keeps tests deterministic;
 /// real callers use this).
 pub(crate) fn unix_now_seconds() -> u64 {
+    // A pre-epoch clock reads as the far future, so every deadline is
+    // past and dispatch/claims refuse — never 0, which would admit
+    // expired jobs as if time had not started.
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or(0)
+        .unwrap_or(u64::MAX)
 }

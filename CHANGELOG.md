@@ -7,7 +7,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-25
+
+Major version bump by Leo's decision 2026-12-25: the intentional API breaks
+accumulated on the finishing line are declared, not slipped out under a minor.
+Workspace and every `daf-*` crate move to 1.0.0 together (previously workspace
+0.3.4, daf-core/daf-crypto 0.3.5, daf-agents/daf-resilience 0.1.0); internal
+dependency requirements updated to match. Nothing published by this change.
+
+### Breaking
+- `DataAccess` denies by default: no authorizer means refusal; unsigned cache
+  requires a keyring. Explicit `allow_unauthenticated()` /
+  `allow_unsigned_cache()` opt-ins replace the old permissive defaults.
+- `DataAccessRouter` refuses an unauthenticated-admitting facade (anonymous
+  network CRUD is no longer constructible through the router).
+- `SignedSubject` gains expiry + nonce; authorizers refuse replayed
+  credentials process-globally, and empty-tenant subjects are refused.
+- `transport_identity` now takes the identity name it validates.
+- `get_components` and `PolicyAccess::access` extraction removed.
+- FFI handles are registry-bound: foreign/stale handles and unminted
+  `(ptr, len)` pairs are refused instead of dereferenced/freed.
+- Empty tenant/identity/resource/cache-key inputs are typed refusals where
+  they previously succeeded or silently defaulted.
+- `QueryResult.timestamp` / `MutationResult.timestamp` are `jiff::Timestamp`,
+  not `chrono::DateTime<Utc>` (RFC 3339 wire format unchanged).
+- Duplicate policy rows resolve strictest; generation-authority failures
+  propagate instead of resetting; idempotency keys are namespaced by resource.
+
+### Migration
+- Add an authorizer (or the explicit opt-in, knowingly) at every `DataAccess`
+  construction site; supply a keyring for cache use.
+- Mint `SignedSubject`s with expiry + nonce; treat replay refusal as terminal.
+- Pass the expected name to `transport_identity`; replace `get_components` /
+  `PolicyAccess::access` call sites with the typed accessors.
+- Swap `chrono::DateTime<Utc>` for `jiff::Timestamp` in result handling.
+
 ### Fixed
+- **Fail-open sweep round two (2026-12-19 rerun).** Round-one fixes re-verified (292/0/0 default-features workspace scope at round-one head), then fix-interaction/opt-in-misuse hunt: `DataAccessRouter` refuses an unauthenticated-admitting facade (anonymous network CRUD); FFI handle registries hold `Arc`s (concurrent-free use-after-free race) and `daf_bytes_free` only drops minted `(ptr,len)` pairs; signed-subject replay registry is process-global (new authorizer instances no longer re-admit spent credentials); cache-key lane/option framing (algorithm `None` vs `Some("")`, anonymous vs `anonymous`, signed vs crafted legacy); unminted projection shape is a miss, not Null success; `transport_identity(common_name)` names the identity round-one validation required; sealed KEM ciphertext length must match suite; `get_components`/`PolicyAccess::access` extraction removed; empty tenant/identity/resource/cache-key typed refusals; idempotency keys namespaced by resource. 16 new named tests; workspace 308/0/0 default-features scope. API breaks: `transport_identity` takes a name, `get_components`/`PolicyAccess::access` removed, empty-tenant `SignedSubject` refused. Closures in `docs/fail-open-audit-2026-12-19.md` round-two section.
+- **Fail-open sweep (2026-12-19).** `docs/fail-open-audit-2026-12-19.md` is the inventory. Headlines: `DataAccess` denies by default with no authorizer and refuses unsigned cache without a keyring (explicit `allow_unauthenticated()` / `allow_unsigned_cache()` opt-ins); `SignedSubject` gains expiry + nonce with authorizer single-use replay refusal and `query_signed` wired end-to-end; FFI foreign/stale handles refused by live-handle registries; sealed-record signer/metadata binding; CA-shape (basicConstraints/keyUsage) verification; duplicate policy rows resolve strictest; generation-authority failures propagate instead of resetting; Postgres table-identifier validation; HSTS-zero/ALPN/connector verification; zero-weight limiter and invalid-retry refusal. Remaining items are typed closures in the audit doc (no signed tool-call surface, no BetterAuth in this clone, existence oracle, FFI payload ABI).
 - The supply-chain green-block heal, jiff leg (the RUSTSEC-2026-0543 cure): the workspace-direct chrono surface — grep-proven clock-only, exactly the ticket's scope — migrated to jiff 1.x and chrono is absent from `Cargo.lock` (`cargo tree -i chrono` empty). Crate pick, recorded for the review: jiff over time — it is the successor crate the advisory names and its successor-model is designed to carry the chrono-shaped surface; over the proven usage (clock generation + typed instants + serde, no parsing/formatting anywhere) `jiff::Timestamp` is the exact behavioral match for `chrono::DateTime<Utc>`: zone-independent by construction, serialized as RFC 3339 UTC by the `serde` feature, so UTC is explicit in the type; `Timestamp::now()` is the strict match for `Utc::now()` with no process-TZ environment lookup (`Zoned::now()` would resolve the local zone — an environment-dependent read where the former `Utc::now()` was deterministic). Per-call map: daf-core `QueryResult.timestamp`/`MutationResult.timestamp` (`chrono::DateTime<chrono::Utc>` -> `jiff::Timestamp`), the 4 `chrono::Utc::now()` constructions in tests/contract_tests.rs -> `jiff::Timestamp::now()`, daf-application's 7 `Utc::now()` result constructors (query/mutation flows, src/lib.rs) -> `Timestamp::now()`. Consumers (daf-http handlers, daf-ffi) touched nothing — the types flow through and the RFC 3339 wire format is unchanged (the differential-parity battery excludes the timestamp field by design; the contract tests re-ran green). `deny.toml` `[advisories].ignore` is now an empty list: the decision-of-record row for RUSTSEC-2026-0543 is deleted per its own law — the row MUST NOT outlive the cure it documented.
 - **The publish timer's tail band: `daf-crypto` + `daf-core` re-banded 0.3.5.**  The 0.3.4 index rows of both crates pin `thesix =0.6.1` as *normal* rows —
   published 16:00–16:21 on 2026-12-15, before the workspace's thesix row healed
@@ -35,6 +72,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cannot).
 
 ### Added
+- **Unhappy-path audit + gate wiring (2026-12-19).** `docs/unhappy-path-audit-2026-12-19.md` is the matrix; `theDAF.toml [unhappy]` contracts it. CI now EXECUTES the previously unexecuted batteries: `rust-test-all-features` (`cargo test --workspace --all-features --locked` — loom models + token bucket) and `soak` (all three `DAF_*_SOAK=1` storms), both in `build` needs. New named proving tests across HTTP router (previously zero route tests), FFI/CLI, crypto tamper matrix, messaging frames/config bounds, signed-subject matrix, agents registry, fib range, runtime, repository CAS, cache facade, plus bounded proptest fuzz at HTTP/codec/config/topic boundaries. Bugs fixed en route: debug_assert as the only guard on caller input (FFI runtime init, HTTP/application empty names, empty recipient key, unsigned frame, fib negatives), `daf-runtime` entry points panicking in debug (static never initialised), fib overflow/stack-overflow range, silent tool-name shadowing in release, over-cap job bodies sealing into undecodable envelopes, HTTP param routes registered in axum-0.8 `{resource_id}` syntax on axum 0.7 (query/put/delete unreachable, 404 for every real id), and breaker/runner debug_asserts on reachable states (stale success while Open cleaning the failure count, half-open probe falling forward below threshold, reserved claim executing during shutdown drain) exposed only when the all-features/soak lanes first executed, plus a self-recursive debug_assert in the resilience soak fault that stack-overflowed in debug. Closures recorded honestly: no signed-tool-call surface in daf-agents; `SignedSubject` has no expiry/nonce (replay is not freshness-checked); cargo-fuzz not adopted (nightly + out-of-gate battery), bounded proptest fuzz instead.
 - **Docs wave: real cargo docs for the crates.io batch.** `missing_docs = "warn"`
   as a workspace lint with the sweep driven to **zero** across all 12 crates (lib
   + all targets + all features): every module opens with an inner doc comment and

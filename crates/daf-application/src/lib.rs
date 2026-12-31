@@ -19,6 +19,13 @@ use daf_core::{
     PutInfo, QueryInfo, QueryResult, Repository, ResourceId, UserId, ValidationError,
 };
 
+/// How a query presents its caller to the authorizer: the legacy
+/// `UserId` adapter, or a `SignedSubject` for `SignedPolicyAuthorizer`.
+enum QueryAuth<'a> {
+    Legacy(Option<&'a UserId>),
+    Signed(&'a daf_core::generic::SignedSubject),
+}
+
 /// The application-level data access: SQL truth through a repository, projected
 /// through a generation-checked native `thesix` cache.
 pub struct DataAccess {
@@ -27,11 +34,25 @@ pub struct DataAccess {
     algorithms: HashMap<String, Arc<dyn Algorithm>>,
     authorizer: Option<Arc<dyn Authorizer>>,
     keyring: Option<Arc<daf_crypto::Keyring>>,
+    /// Explicit opt-in: no authorizer means DENY unless this is set by
+    /// [`DataAccess::allow_unauthenticated`]. The absence of a policy is
+    /// never itself a policy of allow-all.
+    unauthenticated_allowed: bool,
+    /// Explicit opt-in for unsigned (`Plain`) cache projections when no
+    /// keyring is attached, via [`DataAccess::allow_unsigned_cache`].
+    unsigned_cache_allowed: bool,
 }
 
 impl DataAccess {
     /// Binds the facade to its repository, cache, optional algorithms and
-    /// optional authorizer; attach a keyring with [`DataAccess::with_keyring`].
+    /// authorizer; attach a keyring with [`DataAccess::with_keyring`].
+    ///
+    /// Fail-closed defaults: `authorizer: None` DENIES every operation
+    /// unless [`DataAccess::allow_unauthenticated`] is called explicitly,
+    /// and without a keyring the cache legs refuse unsigned projections
+    /// unless [`DataAccess::allow_unsigned_cache`] is called explicitly.
+    /// Both opt-ins are named decisions for local/trusted embeddings
+    /// (FFI handle, parity harness, tests), never ambient defaults.
     pub fn new(
         repository: Arc<dyn Repository<JsonValue>>,
         cache: Arc<DafCache>,
@@ -44,6 +65,67 @@ impl DataAccess {
             algorithms: algorithms.unwrap_or_default(),
             authorizer,
             keyring: None,
+            unauthenticated_allowed: false,
+            unsigned_cache_allowed: false,
+        }
+    }
+
+    /// Explicitly allow operations with no authorizer configured. Named,
+    /// loud, and scoped to this facade instance — the local-embedding
+    /// decision (in-process FFI/parity/test), never a network default.
+    #[must_use]
+    pub fn allow_unauthenticated(mut self) -> Self {
+        self.unauthenticated_allowed = true;
+        self
+    }
+
+    /// Explicitly allow unsigned cache projections/generations when no
+    /// keyring is attached. Without this (or a keyring) cache writes
+    /// refuse rather than trusting an unsigned store.
+    #[must_use]
+    pub fn allow_unsigned_cache(mut self) -> Self {
+        self.unsigned_cache_allowed = true;
+        self
+    }
+
+    /// Whether this facade will admit operations with NO authorizer
+    /// decision at all (explicit opt-in and no authorizer configured).
+    /// Network adapters must refuse such a facade: the opt-in is a
+    /// trusted-local-embedding decision, never a network default.
+    #[must_use]
+    pub fn admits_unauthenticated(&self) -> bool {
+        self.authorizer.is_none() && self.unauthenticated_allowed
+    }
+
+    /// The authorization gate every operation passes: an authorizer
+    /// decides, an explicit unauthenticated opt-in admits, and the
+    /// absence of both DENIES. An empty user id is refused outright —
+    /// `Some("")` is not an authenticated principal.
+    async fn authorize(
+        &self,
+        operation: &str,
+        resource_id: Option<&ResourceId>,
+        user: Option<&UserId>,
+        data: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    ) -> Result<(), DataAccessError> {
+        if let Some(user) = user
+            && user.0.is_empty()
+        {
+            return Err(DataAccessError::Authorization(
+                daf_core::AuthorizationError::new(
+                    "empty user id is not an authenticated principal".to_string(),
+                ),
+            ));
+        }
+        match &self.authorizer {
+            Some(auth) => Ok(auth.authorize(operation, resource_id, user, data).await?),
+            None if self.unauthenticated_allowed => Ok(()),
+            None => Err(DataAccessError::Authorization(
+                daf_core::AuthorizationError::new(
+                    "no authorizer configured (fail closed;                      call allow_unauthenticated() only for trusted local embedding)"
+                        .to_string(),
+                ),
+            )),
         }
     }
 
@@ -57,30 +139,9 @@ impl DataAccess {
         self
     }
 
-    #[allow(clippy::type_complexity)]
-    /// The bound components for adapters that compose the facade themselves
-    /// (tests, direct embedders).
-    pub fn get_components(
-        &self,
-    ) -> (
-        Arc<dyn Repository<JsonValue>>,
-        Arc<DafCache>,
-        &HashMap<String, Arc<dyn Algorithm>>,
-    ) {
-        debug_assert!(
-            Arc::strong_count(&self.repository) > 0,
-            "repository Arc must be valid"
-        );
-        debug_assert!(
-            Arc::strong_count(&self.cache) > 0,
-            "cache Arc must be valid"
-        );
-        (
-            self.repository.clone(),
-            self.cache.clone(),
-            &self.algorithms,
-        )
-    }
+    // No `get_components` extraction (round-two sweep): a holder of the
+    // facade must not pull the raw repository/cache out and bypass the
+    // authorizer + generation authority the facade exists to enforce.
 
     fn resource_namespace(&self, resource_id: &str) -> String {
         debug_assert!(
@@ -99,31 +160,36 @@ impl DataAccess {
         );
         let namespace = self.resource_namespace(&info.resource_id.0);
         let mut payload = serde_json::Map::new();
-        payload.insert(
-            "algorithm".to_string(),
-            serde_json::json!(info.algorithm.as_deref().unwrap_or("")),
-        );
+        // Option-framed: `None` and `Some("")` are different requests
+        // and must never share a projection slot (an empty algorithm
+        // name is an unknown-algorithm refusal on a miss, not a hit).
+        payload.insert("algorithm".to_string(), serde_json::json!(info.algorithm));
         payload.insert("filters".to_string(), serde_json::json!(info.filters));
         payload.insert(
             "resource_id".to_string(),
             serde_json::json!(info.resource_id.0),
         );
         payload.insert("user_id".to_string(), serde_json::json!(user_id));
-        let canonical = serde_json::to_string(&payload).unwrap_or_default();
+        // Serialization failure must never collapse distinct queries
+        // onto the empty-encoding key (same rule as subject_json_key).
+        let canonical = match serde_json::to_string(&payload) {
+            Ok(text) => text,
+            Err(error) => panic!("cache key payload must serialize: {error}"),
+        };
         let mut hasher = Sha256::new();
         hasher.update(canonical.as_bytes());
         let digest = hex::encode(hasher.finalize());
         format!("query:{namespace}:{digest}")
     }
 
-    fn user_id(&self, user: Option<&UserId>) -> String {
-        debug_assert!(
-            user.is_some() || user.map(|u| !u.0.is_empty()).unwrap_or(true),
-            "user_id must not be empty when user is provided"
-        );
+    /// Cache-key identity framing for the legacy lane. JSON-framed and
+    /// lane-tagged so `None`, a user literally named `anonymous`, and a
+    /// crafted legacy id mimicking the signed lane's framing can never
+    /// share a projection slot.
+    fn legacy_cache_user(user: Option<&UserId>) -> String {
         match user {
-            Some(u) => u.0.clone(),
-            None => "anonymous".to_string(),
+            Some(u) => serde_json::json!(["legacy", u.0]).to_string(),
+            None => serde_json::json!(["legacy", null]).to_string(),
         }
     }
 
@@ -175,7 +241,12 @@ impl DataAccess {
     ) -> Result<Generation, DataAccessError> {
         debug_assert!(!key.is_empty(), "generation key must not be empty");
         match value {
-            DafCacheValue::Generation(generation) => Ok(*generation),
+            DafCacheValue::Generation(generation) => {
+                if self.keyring.is_some() || !self.unsigned_cache_allowed {
+                    return Err(DataAccessError::GenerationKeyError);
+                }
+                Ok(*generation)
+            }
             DafCacheValue::Signed(entry) => {
                 let keyring = self
                     .keyring
@@ -183,11 +254,17 @@ impl DataAccess {
                     .ok_or(DataAccessError::GenerationKeyError)?;
                 daf_crypto::verify_entry(keyring, entry)
                     .map_err(|_| DataAccessError::GenerationKeyError)?;
-                if entry.key != key.as_bytes() {
+                if entry.key != key.as_bytes()
+                    || entry.tenant != daf_core::cache_context().identity().tenant
+                {
                     return Err(DataAccessError::GenerationKeyError);
                 }
-                serde_json::from_slice(&entry.payload)
-                    .map_err(|_| DataAccessError::GenerationKeyError)
+                let generation: Generation = serde_json::from_slice(&entry.payload)
+                    .map_err(|_| DataAccessError::GenerationKeyError)?;
+                if entry.generation != generation.as_u64().unwrap_or(0) {
+                    return Err(DataAccessError::GenerationKeyError);
+                }
+                Ok(generation)
             }
             _ => Err(DataAccessError::GenerationKeyError),
         }
@@ -220,7 +297,10 @@ impl DataAccess {
                 })?;
                 Ok(DafCacheValue::Signed(signed))
             }
-            None => Ok(DafCacheValue::Generation(generation)),
+            None if self.unsigned_cache_allowed => Ok(DafCacheValue::Generation(generation)),
+            None => Err(DataAccessError::Cache(daf_core::CacheError::new(
+                "unsigned generation refused: attach a keyring or call                  allow_unsigned_cache() explicitly",
+            ))),
         }
     }
 
@@ -231,6 +311,11 @@ impl DataAccess {
         let namespace = self.resource_namespace(resource_id);
         let key = format!("_daf_gen:{namespace}");
         let current = self._read_generation(resource_id).await?;
+        if current.as_u64() == Some(u64::MAX) {
+            // Saturated counter: advancing would compare equal forever
+            // and serve stale projections. Refuse loudly instead.
+            return Err(DataAccessError::GenerationKeyError);
+        }
         let next = current.advance();
         // Mirror the control-plane bump so thesix's per-key generation tracks
         // `_daf_gen`; the value is still the authority DAF reads.
@@ -263,17 +348,16 @@ impl DataAccess {
         self._advance_generation_locked(resource_id).await
     }
 
-    /// COH-003: generation advance is best-effort. A cache write failure after a
-    /// committed repository mutation must not make the mutation appear uncommitted.
-    async fn _finish_committed_mutation(&self, resource_id: &str) {
-        if let Err(e) = self._advance_generation_locked(resource_id).await {
-            tracing::warn!(
-                resource_id = %resource_id,
-                error = %e,
-                "generation advance failed after committed mutation; proceeding"
-            );
-        }
+    /// Generation advance after a committed mutation. Failure is
+    /// PROPAGATED, never swallowed: if the generation does not advance,
+    /// the pre-mutation projection still compares current and stale data
+    /// would be served as fresh (fail-open). The caller learns the
+    /// outcome is uncertain and can retry/reconcile; the repository
+    /// commit itself is not rolled back.
+    async fn _finish_committed_mutation(&self, resource_id: &str) -> Result<(), DataAccessError> {
+        self._advance_generation_locked(resource_id).await?;
         self._invalidate_caches(resource_id).await;
+        Ok(())
     }
 
     /// The shared CAS-conflict result for `try_update`/`try_delete` misses.
@@ -322,10 +406,8 @@ impl DataAccess {
         data: JsonValue,
         algorithm_name: &str,
     ) -> Result<(JsonValue, Option<AlgorithmStats>), DataAccessError> {
-        debug_assert!(
-            self.algorithms.contains_key(algorithm_name),
-            "algorithm must be registered"
-        );
+        // An unknown algorithm name is caller input: the typed refusal
+        // below, in every profile — never a debug-only panic.
         let algorithm = self
             .algorithms
             .get(algorithm_name)
@@ -344,83 +426,50 @@ impl DataAccess {
         resource_id: &str,
     ) -> Result<Generation, DataAccessError> {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
-        match self._current_generation(resource_id).await {
-            Ok(g) => Ok(g),
-            Err(DataAccessError::GenerationKeyError) => {
-                let namespace = self.resource_namespace(resource_id);
-                let gen_key = format!("_daf_gen:{namespace}");
-                let value = self._generation_value(&gen_key, Generation::Missing)?;
-                self.cache.daf_set(&gen_key, value).await?;
-                Ok(Generation::Missing)
-            }
-            Err(e) => Err(e),
-        }
+        // A generation that fails verification is NEVER silently reset
+        // to Missing: resetting the authority erases tamper evidence and
+        // can resurrect a pre-write `Missing`-generation projection as
+        // current (stale read). The error propagates, fail closed.
+        self._current_generation(resource_id).await
     }
 
     async fn _authorize_query(
         &self,
         resource_id: &str,
-        user: Option<&UserId>,
-        data: Arc<JsonValue>,
+        auth: &QueryAuth<'_>,
+        raw_data: JsonValue,
     ) -> Result<(), DataAccessError> {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
-        if let Some(auth) = &self.authorizer {
-            auth.authorize(
-                "query",
-                Some(&ResourceId::new(resource_id)),
-                user,
-                Some(data),
-            )
-            .await?;
+        match auth {
+            QueryAuth::Legacy(user) => {
+                self.authorize(
+                    "query",
+                    Some(&ResourceId::new(resource_id)),
+                    *user,
+                    Some(Arc::new(raw_data)),
+                )
+                .await
+            }
+            // The signed subject rides the authorizer data slot exactly
+            // as `SignedPolicyAuthorizer` consumes it: ML-DSA + freshness
+            // verification and nonce consumption happen there, once.
+            QueryAuth::Signed(subject) => {
+                self.authorize(
+                    "query",
+                    Some(&ResourceId::new(resource_id)),
+                    None,
+                    Some(Arc::new((*subject).clone())),
+                )
+                .await
+            }
         }
-        Ok(())
-    }
-
-    /// Signed-`Subject` `_authorize_query`. Verify ML-DSA **before** `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
-    /// `static_policy_is_fail_closed`,`resource_matching_is_fail_closed`,`repository_authorizes=false`,`repository_knows_consumer_identity=false`,`identity_id_is_verified`,`tenant_id_is_effective_scope`.
-    /// `daf_core::Authorizer` + `daf_core::generic::StaticPolicyAuthorizer`. No cache bypass; re-auth-on-cache-hit. `_authorize_query`.
-    ///
-    /// # Errors
-    /// `DataAccessError::Authorization` on any verification or policy refusal.
-    async fn _authorize_query_signed(
-        &self,
-        resource_id: &str,
-        subject: &daf_core::generic::SignedSubject,
-        data: Arc<JsonValue>,
-        keyring: &daf_crypto::Keyring,
-    ) -> Result<(), DataAccessError> {
-        debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
-        // verify ML-DSA before any identity/tenant/role/admin use
-        let verified = subject.verify(keyring).map_err(|_| {
-            DataAccessError::Authorization(daf_core::AuthorizationError::new(
-                "ML-DSA subject verification failed".to_string(),
-            ))
-        })?;
-        let _tenant = verified.tenant_id.clone(); // `tenant_id_is_effective_scope`; `tenant_is_single_field`
-        let _roles = verified.roles.clone(); // `roles_are_data`
-        let _admin = verified.is_global_admin; // `is_global_admin_is_flag`
-        // repository_authorizes=false,repository_knows_consumer_identity=false: repository does not authorize; authorizer does. No unverified UserId.
-        // `daf_core::Authorizer` + `daf_core::generic::SignedPolicyAuthorizer` consuming verified `SignedSubject`; `StaticPolicyAuthorizer::authorize_query_signed`.
-        let _ = data;
-        if let Some(auth) = &self.authorizer {
-            let signed_arc: std::sync::Arc<dyn std::any::Any + Send + Sync> =
-                std::sync::Arc::new(subject.clone());
-            auth.authorize(
-                "query",
-                Some(&ResourceId::new(resource_id)),
-                None,
-                Some(signed_arc),
-            )
-            .await?;
-        }
-        Ok(())
     }
 
     fn _projection_bytes(
         raw_data: &JsonValue,
         final_data: &JsonValue,
         current_generation: Generation,
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, DataAccessError> {
         debug_assert!(
             matches!(
                 current_generation,
@@ -432,6 +481,8 @@ impl DataAccess {
             std::mem::size_of_val(final_data) > 0,
             "projection inputs are both present"
         );
+        // Serialization failure propagates: an empty projection must
+        // never be signed/stored as if it were the data.
         serde_json::to_vec(&serde_json::json!({
             "raw": raw_data,
             "transformed": final_data,
@@ -440,7 +491,9 @@ impl DataAccess {
                 Generation::Valid(n) => serde_json::Value::Number(n.0.into()),
             },
         }))
-        .unwrap_or_default()
+        .map_err(|_| {
+            DataAccessError::Cache(daf_core::CacheError::new("cache projection encode failed"))
+        })
     }
 
     fn _build_cache_value(
@@ -458,7 +511,7 @@ impl DataAccess {
             ),
             "generation must be Missing or Valid"
         );
-        let payload = Self::_projection_bytes(raw_data, final_data, current_generation);
+        let payload = Self::_projection_bytes(raw_data, final_data, current_generation)?;
         match &self.keyring {
             Some(keyring) => {
                 let generation = current_generation.as_u64().unwrap_or(0);
@@ -475,9 +528,10 @@ impl DataAccess {
                 })?;
                 Ok(DafCacheValue::Signed(signed))
             }
-            // No keyring: unsigned, non-sensitive projection. The PQC paths are
-            // `Signed` (with a keyring) and `Sealed` (sensitive payloads).
-            None => Ok(DafCacheValue::Plain(payload)),
+            None if self.unsigned_cache_allowed => Ok(DafCacheValue::Plain(payload)),
+            None => Err(DataAccessError::Cache(daf_core::CacheError::new(
+                "unsigned cache projection refused: attach a keyring or                  call allow_unsigned_cache() explicitly",
+            ))),
         }
     }
 
@@ -494,7 +548,7 @@ impl DataAccess {
                 // Fail closed: an unsigned projection is only acceptable when no
                 // keyring is configured. With PQC enabled, an injected `Plain`
                 // value is treated as a miss (re-fetch + re-sign), never served.
-                if self.keyring.is_some() {
+                if self.keyring.is_some() || !self.unsigned_cache_allowed {
                     return Ok(None);
                 }
                 bytes.as_slice()
@@ -510,7 +564,9 @@ impl DataAccess {
                         "ML-DSA cache verification failed",
                     ))
                 })?;
-                if entry.key != key.as_bytes() {
+                if entry.key != key.as_bytes()
+                    || entry.tenant != daf_core::cache_context().identity().tenant
+                {
                     return Err(DataAccessError::Cache(daf_core::CacheError::new(
                         "cache key mismatch",
                     )));
@@ -522,7 +578,21 @@ impl DataAccess {
         let parsed: JsonValue = serde_json::from_slice(bytes).map_err(|_| {
             DataAccessError::Cache(daf_core::CacheError::new("cache projection decode failed"))
         })?;
-        Ok(parsed.as_object().cloned())
+        // Minted shape only: exactly {raw, transformed, generation}.
+        // A projection missing `transformed` must be a miss (re-fetch),
+        // never a successful Null served as the data; smuggled extra
+        // fields are likewise not the minted shape.
+        let Some(map) = parsed.as_object() else {
+            return Ok(None);
+        };
+        if map.len() != 3
+            || !map.contains_key("raw")
+            || !map.contains_key("transformed")
+            || !map.contains_key("generation")
+        {
+            return Ok(None);
+        }
+        Ok(Some(map.clone()))
     }
 
     fn _build_put_merger(
@@ -545,7 +615,7 @@ impl DataAccess {
         &self,
         cache_key: String,
         info: QueryInfo,
-        user: Option<&UserId>,
+        auth: &QueryAuth<'_>,
     ) -> Result<QueryResult, DataAccessError> {
         debug_assert!(!cache_key.is_empty(), "cache key must not be empty");
         let current_generation = self
@@ -558,7 +628,7 @@ impl DataAccess {
         })?;
         let raw_data = (*data).clone();
 
-        self._authorize_query(&info.resource_id.0, user, data.clone())
+        self._authorize_query(&info.resource_id.0, auth, (*data).clone())
             .await?;
 
         let filtered = Self::apply_filters(&data, &info.filters);
@@ -591,20 +661,14 @@ impl DataAccess {
         &self,
         _cache_key: String,
         resource_id: &str,
-        user: Option<&UserId>,
+        auth: &QueryAuth<'_>,
         cached: &serde_json::Map<String, JsonValue>,
     ) -> Result<QueryResult, DataAccessError> {
         debug_assert!(!resource_id.is_empty(), "resource_id must not be empty");
+        // Re-authorize on every cache hit: a cached projection is never
+        // served on the strength of an earlier caller's admission.
         let raw = cached.get("raw").cloned().unwrap_or(JsonValue::Null);
-        if let Some(auth) = &self.authorizer {
-            auth.authorize(
-                "query",
-                Some(&ResourceId::new(resource_id)),
-                user,
-                Some(Arc::new(raw.clone())),
-            )
-            .await?;
-        }
+        self._authorize_query(resource_id, auth, raw).await?;
         let transformed = cached
             .get("transformed")
             .cloned()
@@ -631,11 +695,51 @@ impl DataAccess {
         info: QueryInfo,
         user: Option<&UserId>,
     ) -> Result<QueryResult, DataAccessError> {
+        let cache_user = Self::legacy_cache_user(user);
+        self._query(info, &QueryAuth::Legacy(user), &cache_user)
+            .await
+    }
+
+    /// Signed-subject query: the credential is verified (ML-DSA +
+    /// freshness) before its identity/tenant scope the cache key, and the
+    /// authorizer (`SignedPolicyAuthorizer`) re-verifies and consumes the
+    /// nonce exactly once, on cache hit or miss alike. A replayed,
+    /// expired, or foreign subject is refused; there is no fallback to
+    /// the legacy user lane.
+    ///
+    /// # Errors
+    /// `DataAccessError` for validation, authorization, repository, cache
+    /// or algorithm failure.
+    pub async fn query_signed(
+        &self,
+        info: QueryInfo,
+        subject: &daf_core::generic::SignedSubject,
+        keyring: &daf_crypto::Keyring,
+        now_unix: u64,
+    ) -> Result<QueryResult, DataAccessError> {
+        let verified = subject.verify(keyring, now_unix).map_err(|_| {
+            DataAccessError::Authorization(daf_core::AuthorizationError::new(
+                "ML-DSA subject verification failed".to_string(),
+            ))
+        })?;
+        // Tenant + identity both scope the cache key, JSON-framed so no
+        // separator ambiguity can collide two tenants' projections.
+        let cache_user =
+            serde_json::json!(["signed", verified.tenant_id, verified.identity_id]).to_string();
+        self._query(info, &QueryAuth::Signed(subject), &cache_user)
+            .await
+    }
+
+    async fn _query(
+        &self,
+        info: QueryInfo,
+        auth: &QueryAuth<'_>,
+        cache_user_id: &str,
+    ) -> Result<QueryResult, DataAccessError> {
         if info.resource_id.0.is_empty() {
             return Err(ValidationError::new("resource_id must be a non-empty string").into());
         }
-        let user_id = self.user_id(user);
-        let cache_key = self.cache_key(&info, &user_id);
+        let cache_key = self.cache_key(&info, cache_user_id);
         let resource_id = info.resource_id.0.clone();
 
         // COH-001: hold the per-resource generation lock across the value read and
@@ -660,12 +764,12 @@ impl DataAccess {
             if cached_gen == Some(current_gen) {
                 drop(_gen_guard);
                 return self
-                    ._handle_cache_hit(cache_key, &resource_id, user, &cached_map)
+                    ._handle_cache_hit(cache_key, &resource_id, auth, &cached_map)
                     .await;
             }
         }
         drop(_gen_guard);
-        self._execute_cache_miss(cache_key, info, user).await
+        self._execute_cache_miss(cache_key, info, auth).await
     }
 
     /// Creates a resource instance; bumps the generation authority after the
@@ -678,24 +782,22 @@ impl DataAccess {
         info: PostInfo,
         user: Option<&UserId>,
     ) -> Result<MutationResult, DataAccessError> {
-        debug_assert!(
-            !info.resource_type.is_empty(),
-            "resource_type must not be empty"
-        );
+        // Empty is caller input: the typed validation below, every profile.
         if info.resource_type.is_empty() {
             return Err(ValidationError::new("resource_type must be a non-empty string").into());
         }
-        if let Some(auth) = &self.authorizer {
-            auth.authorize(
-                "post",
-                None,
-                user,
-                Some(Arc::new(
-                    serde_json::to_value(&info.data).unwrap_or(JsonValue::Null),
-                )),
-            )
-            .await?;
-        }
+        // The resource TYPE is the policy resource for a creation: an
+        // authorizer must be able to refuse by type, never see `None`
+        // and wave the write through.
+        self.authorize(
+            "post",
+            Some(&ResourceId::new(info.resource_type.clone())),
+            user,
+            Some(Arc::new(
+                serde_json::to_value(&info.data).unwrap_or(JsonValue::Null),
+            )),
+        )
+        .await?;
         let data_map: serde_json::Map<String, JsonValue> = info.data.clone().into_iter().collect();
         let resource_id = self.repository.create(JsonValue::Object(data_map)).await?;
         self._advance_generation(&resource_id.0).await?;
@@ -728,10 +830,6 @@ impl DataAccess {
         info: PutInfo,
         user: Option<&UserId>,
     ) -> Result<MutationResult, DataAccessError> {
-        debug_assert!(
-            !info.resource_id.0.is_empty(),
-            "resource_id must not be empty"
-        );
         if info.resource_id.0.is_empty() {
             return Err(ValidationError::new("resource_id must be a non-empty string").into());
         }
@@ -743,10 +841,8 @@ impl DataAccess {
             ))
         })?;
 
-        if let Some(auth) = &self.authorizer {
-            auth.authorize("put", Some(&info.resource_id), user, Some(existing.clone()))
-                .await?;
-        }
+        self.authorize("put", Some(&info.resource_id), user, Some(existing.clone()))
+            .await?;
 
         // COH-001/COH-002: hold the per-resource generation lock across the
         // repository commit, the generation advance, and the cache invalidation so
@@ -767,9 +863,7 @@ impl DataAccess {
             return Ok(Self::_conflict_result(&info.resource_id));
         }
 
-        // COH-003: generation advance is best-effort. A cache write failure after a
-        // committed repository mutation must not make the mutation appear uncommitted.
-        self._finish_committed_mutation(&info.resource_id.0).await;
+        self._finish_committed_mutation(&info.resource_id.0).await?;
 
         Ok(MutationResult {
             success: true,
@@ -791,10 +885,6 @@ impl DataAccess {
         info: DeleteInfo,
         user: Option<&UserId>,
     ) -> Result<MutationResult, DataAccessError> {
-        debug_assert!(
-            !info.resource_id.0.is_empty(),
-            "resource_id must not be empty"
-        );
         if info.resource_id.0.is_empty() {
             return Err(ValidationError::new("resource_id must be a non-empty string").into());
         }
@@ -806,15 +896,13 @@ impl DataAccess {
             ))
         })?;
 
-        if let Some(auth) = &self.authorizer {
-            auth.authorize(
-                "delete",
-                Some(&info.resource_id),
-                user,
-                Some(existing.clone()),
-            )
-            .await?;
-        }
+        self.authorize(
+            "delete",
+            Some(&info.resource_id),
+            user,
+            Some(existing.clone()),
+        )
+        .await?;
 
         // COH-001/COH-002: commit + advance + invalidate atomic per resource.
         let _gen_guard = self.generation_lock(&info.resource_id.0).await;
@@ -834,7 +922,7 @@ impl DataAccess {
             });
         }
 
-        self._finish_committed_mutation(&info.resource_id.0).await;
+        self._finish_committed_mutation(&info.resource_id.0).await?;
 
         Ok(MutationResult {
             success: true,
@@ -854,6 +942,8 @@ pub struct DataAccessFactory {
     algorithms: Option<HashMap<String, Arc<dyn Algorithm>>>,
     authorizer: Option<Arc<dyn Authorizer>>,
     keyring: Option<Arc<daf_crypto::Keyring>>,
+    unauthenticated_allowed: bool,
+    unsigned_cache_allowed: bool,
 }
 
 impl DataAccessFactory {
@@ -871,7 +961,25 @@ impl DataAccessFactory {
             algorithms,
             authorizer,
             keyring: None,
+            unauthenticated_allowed: false,
+            unsigned_cache_allowed: false,
         }
+    }
+
+    /// Explicitly allow operations with no authorizer (see
+    /// [`DataAccess::allow_unauthenticated`]).
+    #[must_use]
+    pub fn allow_unauthenticated(mut self) -> Self {
+        self.unauthenticated_allowed = true;
+        self
+    }
+
+    /// Explicitly allow unsigned cache projections (see
+    /// [`DataAccess::allow_unsigned_cache`]).
+    #[must_use]
+    pub fn allow_unsigned_cache(mut self) -> Self {
+        self.unsigned_cache_allowed = true;
+        self
     }
 
     /// Attach an explicit ML-DSA keyring used for cached projections.
@@ -901,6 +1009,51 @@ impl DataAccessFactory {
         if let Some(keyring) = self.keyring {
             daf = daf.with_keyring(keyring);
         }
+        if self.unauthenticated_allowed {
+            daf = daf.allow_unauthenticated();
+        }
+        if self.unsigned_cache_allowed {
+            daf = daf.allow_unsigned_cache();
+        }
         daf
+    }
+}
+
+#[cfg(test)]
+mod fail_open_round_two {
+    use super::*;
+
+    fn facade() -> DataAccess {
+        let repo: Arc<dyn Repository<JsonValue>> =
+            Arc::new(daf_repository::MemoryRepository::new());
+        DataAccess::new(repo, daf_core::native_cache(), None, None)
+            .allow_unsigned_cache()
+            .allow_unauthenticated()
+    }
+
+    #[test]
+    fn projection_missing_transformed_is_a_miss_not_null_success() {
+        let daf = facade();
+        // Minted shape decodes.
+        let minted = DafCacheValue::Plain(
+            serde_json::json!({"raw": {"a": 1}, "transformed": {"a": 1}, "generation": null})
+                .to_string()
+                .into_bytes(),
+        );
+        assert!(daf._decode_cache_value("k", &minted).unwrap().is_some());
+        // Missing `transformed`, missing `raw`, and smuggled extra
+        // fields are all misses — never served as successful Null.
+        for bad in [
+            serde_json::json!({"raw": {"a": 1}, "generation": null}),
+            serde_json::json!({"transformed": {"a": 1}, "generation": null}),
+            serde_json::json!({"raw": 1, "transformed": 1, "generation": null, "admin": true}),
+            serde_json::json!([1, 2, 3]),
+        ] {
+            let value = DafCacheValue::Plain(bad.to_string().into_bytes());
+            assert!(
+                daf._decode_cache_value("k", &value).unwrap().is_none(),
+                "unminted projection shape must miss: {bad}"
+            );
+        }
     }
 }

@@ -406,9 +406,9 @@ impl IdentityMaterial {
     pub fn from_pem_bundle(bundle: &str) -> Result<Self, IdentityError> {
         let certs = pem::decode_bundle(bundle, PEM_CERTIFICATE)?;
         let private = pem::decode_bundle(bundle, PEM_PRIVATE_KEY)?;
-        if certs.is_empty() || private.len() != 1 {
+        if certs.len() < 2 || private.len() != 1 {
             return Err(IdentityError::Pem(
-                "bundle needs >=1 CERTIFICATE and exactly 1 PRIVATE KEY",
+                "bundle needs leaf + CA CERTIFICATE sections and exactly 1 PRIVATE KEY",
             ));
         }
         let leaf = MlDsa65Certificate::from_der(certs[0].clone())?;
@@ -418,6 +418,16 @@ impl IdentityMaterial {
             .map(|der| MlDsa65Certificate::from_der(der.clone()))
             .collect::<Result<Vec<_>, IdentityError>>()?;
         let key = MlDsa65KeyPair::from_pkcs8_der(&private[0])?;
+        // The private key must be the leaf's key, and the leaf must chain
+        // to the bundled CA — a bundle that merely parses is not an
+        // identity. (Checked at the leaf's not_before so an expired but
+        // genuine bundle still decodes; transport re-verifies at now.)
+        let leaf_layout = der::split_cert(leaf.der())?;
+        let leaf_tbs = der::tbs_rfc5280(&leaf_layout.tbs)?;
+        if key.public_raw()? != leaf_tbs.spki_raw {
+            return Err(IdentityError::Pem("bundle key does not match leaf"));
+        }
+        verify_issued_by(&chain[0], &leaf, not_before)?;
         Ok(Self {
             leaf,
             chain,
@@ -441,11 +451,8 @@ impl IdentityMaterial {
 
     /// True when the identity is expired at `at_unix`.
     pub fn is_expired(&self, at_unix: u64) -> bool {
-        let expired = self.expires_at_unix < at_unix;
-        debug_assert!(
-            expired || at_unix <= self.expires_at_unix,
-            "the strict `<` keeps the boundary instant inside the window"
-        );
-        expired
+        // Same boundary as chain verification (`at >= not_after` is
+        // expired): the expiry instant itself is outside the window.
+        at_unix >= self.expires_at_unix
     }
 }

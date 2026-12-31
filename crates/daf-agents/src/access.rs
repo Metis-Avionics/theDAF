@@ -39,6 +39,17 @@ impl ToolAccess {
         Self { source }
     }
 
+    /// An empty resource name is caller (tool) input: a typed refusal
+    /// in every profile, never a debug-only panic or an unnamed route.
+    fn require_resource(resource: &str) -> Result<(), ToolError> {
+        if resource.is_empty() {
+            return Err(ToolError::Access(daf_core::DataAccessError::Validation(
+                daf_core::ValidationError::new("resource must be named"),
+            )));
+        }
+        Ok(())
+    }
+
     /// Serve a JSON query for `resource`.
     ///
     /// `arguments` flows to the generic leg as the domain's parse input; the
@@ -53,7 +64,7 @@ impl ToolAccess {
         arguments: Option<Value>,
         subject: &Subject,
     ) -> Result<Value, ToolError> {
-        debug_assert!(!resource.is_empty(), "a tool query names its resource");
+        Self::require_resource(resource)?;
         match &self.source {
             AccessSource::Generic(row) => {
                 let info = QueryInfo {
@@ -97,7 +108,7 @@ impl ToolAccess {
         arguments: Value,
         subject: &Subject,
     ) -> Result<Value, ToolError> {
-        debug_assert!(!resource.is_empty(), "a tool post names its resource type");
+        Self::require_resource(resource)?;
         match &self.source {
             AccessSource::Generic(row) => {
                 self.generic_mutation(row, resource, arguments, subject)
@@ -126,7 +137,7 @@ impl ToolAccess {
         arguments: Value,
         subject: &Subject,
     ) -> Result<Value, ToolError> {
-        debug_assert!(!resource.is_empty(), "a tool put names its resource");
+        Self::require_resource(resource)?;
         match &self.source {
             AccessSource::Generic(row) => {
                 self.generic_mutation(row, resource, arguments, subject)
@@ -149,7 +160,7 @@ impl ToolAccess {
     /// # Errors
     /// The underlying DataAccess failure.
     pub async fn delete(&self, resource: &str, subject: &Subject) -> Result<Value, ToolError> {
-        debug_assert!(!resource.is_empty(), "a tool delete names its resource");
+        Self::require_resource(resource)?;
         match &self.source {
             AccessSource::Generic(row) => {
                 let info = MutationInfo {
@@ -178,7 +189,7 @@ impl ToolAccess {
         arguments: Value,
         subject: &Subject,
     ) -> Result<Value, ToolError> {
-        debug_assert!(!resource.is_empty(), "a tool mutation names its resource");
+        Self::require_resource(resource)?;
         let info = MutationInfo {
             resource: resource.to_string(),
             arguments,

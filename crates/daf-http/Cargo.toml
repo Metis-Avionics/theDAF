@@ -8,8 +8,8 @@ repository.workspace = true
 keywords = ["data-access", "http", "axum"]
 
 [dependencies]
-daf-core = { path = "../daf-core", version = "0.3.3" }
-daf-application = { path = "../daf-application", version = "0.3.3" }
+daf-core = { path = "../daf-core", version = "1.0.0" }
+daf-application = { path = "../daf-application", version = "1.0.0" }
 daf-messaging.workspace = true
 daf-crypto.workspace = true
 axum = { version = "0.7", features = ["macros"] }
@@ -23,6 +23,14 @@ rustls = { version = "=0.23.49", default-features = false, features = [
 rustls-pki-types.workspace = true
 
 [dev-dependencies]
+# Router unhappy-path battery: tower oneshot drives the axum router in-process
+# (adopted — already in the lock via axum/hyper-util), proptest for the
+# bounded arbitrary-body/path fuzz, daf-repository for the memory repo.
+tower = { version = "0.5", features = ["util"] }
+proptest.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+daf-repository.workspace = true
 # The TLS 1.2 rejection test needs a TLS 1.2-capable CLIENT; this feature is
 # enabled for tests only — the shipped profiles cannot request TLS 1.2 (the
 # configured versions are TLS 1.3-only and the `tls12` feature stays off in

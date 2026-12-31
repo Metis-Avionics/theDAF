@@ -122,11 +122,11 @@ impl RetryPolicy {
     /// overflow-checked, saturating at every step (no panic path, no
     /// unbounded wait; the cap is a hard ceiling).
     pub fn backoff_millis(&self, attempt: u8) -> u64 {
-        debug_assert!(attempt >= 1, "backoff follows a CONSUMED attempt (1-based)");
-        debug_assert!(
-            self.validate().is_ok(),
-            "policies are validated at sizing time"
-        );
+        // An invalid policy or a zero attempt never yields a zero delay
+        // (immediate-retry hammering): the delay saturates instead.
+        if attempt == 0 || self.validate().is_err() {
+            return u64::MAX;
+        }
         let grown = match self
             .factor
             .checked_pow(u32::from(attempt.saturating_sub(1)))
@@ -159,11 +159,11 @@ impl RetryPolicy {
     /// Deadline FIRST (the horizon is a hard stop), then the attempt budget,
     /// then the delay for the NEXT attempt.
     pub fn decide(&self, failed_attempts: u8, now_unix_seconds: u64) -> RetryDecision {
-        debug_assert!(failed_attempts >= 1, "decide follows a consumed attempt");
-        debug_assert!(
-            self.validate().is_ok(),
-            "policies are validated at sizing time"
-        );
+        // Invalid policy / zero consumed attempts: exhausted, never a
+        // retry the policy never authorised.
+        if failed_attempts == 0 || self.validate().is_err() {
+            return RetryDecision::Exhausted;
+        }
         if let Some(horizon) = self.deadline_unix_seconds
             && now_unix_seconds >= horizon
         {

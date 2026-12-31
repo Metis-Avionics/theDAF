@@ -86,10 +86,15 @@ impl JobEnvelope {
     /// # Errors
     /// [`JobEnvelopeError`] on crypto failure.
     pub fn seal(keys: &Keyring, meta: JobMeta, body: &[u8]) -> Result<Self, JobEnvelopeError> {
-        debug_assert!(
-            body.len() <= SEALED_BODY_MAX,
-            "job bodies are codec-bounded (see SEALED_BODY_MAX)"
-        );
+        // Codec bound, fail closed in every profile: an over-cap body
+        // would seal into an envelope the canonical codec refuses to
+        // decode, so refuse it here, typed, before sealing.
+        if body.len() > SEALED_BODY_MAX {
+            return Err(JobEnvelopeError::SealedRecord(format!(
+                "job body {} bytes exceeds the sealed-body cap {SEALED_BODY_MAX}",
+                body.len()
+            )));
+        }
         debug_assert!(
             meta.canonical_bytes().len() <= META_CANON_MAX,
             "meta chain prefix stays under its cap"
@@ -120,10 +125,15 @@ impl JobEnvelope {
     /// [`JobEnvelopeError`] — typed: unknown identity, seal tamper, meta
     /// chain mismatch, malformed record.
     pub fn open(&self, keys: &Keyring) -> Result<JobBody, JobEnvelopeError> {
-        debug_assert!(
-            !self.sealed.key_id.is_empty(),
-            "sealed opens name their key"
-        );
+        // The record must name THIS node's key/version and carry minted
+        // metadata: a foreign-labelled or metadata-tampered record is
+        // refused before the AEAD open, not opened on trust.
+        if self.sealed.key_id != keys.key_id()
+            || self.sealed.version != keys.version()
+            || !daf_crypto::sealed_metadata_is_minted_shape(&self.sealed)
+        {
+            return Err(JobEnvelopeError::UnknownIdentity);
+        }
         let plain = keys.open(&self.sealed).map_err(map_pqc)?;
         debug_assert!(plain.len() >= 4, "the chain prefix is present after open");
         let need_bytes = Self::split_meta(&plain)?;
@@ -231,7 +241,11 @@ impl JobEnvelope {
         let sealed = sealed_from_json(sealed_json)
             .map_err(|e| JobEnvelopeError::SealedRecord(e.to_string()))?;
         cur.exact()?;
-        debug_assert!(!sealed.key_id.is_empty(), "sealed records ride a named key");
+        if !daf_crypto::sealed_metadata_is_minted_shape(&sealed) {
+            return Err(JobEnvelopeError::SealedRecord(
+                "sealed metadata is not the minted shape".to_string(),
+            ));
+        }
         Ok(Self { meta, sealed })
     }
 

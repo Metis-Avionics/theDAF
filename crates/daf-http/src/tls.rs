@@ -59,16 +59,27 @@ fn provider() -> ::rustls::crypto::CryptoProvider {
 }
 
 /// Current unix seconds (validity checks for assembled identities).
-fn now_unix() -> u64 {
-    let now = SystemTime::now()
+fn now_unix() -> Result<u64, TlsError> {
+    // A pre-epoch clock is a typed refusal, never 0: validity checks at
+    // the epoch would judge every real certificate not-yet-valid (or,
+    // worse, be special-cased around later).
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
-        .unwrap_or_default();
-    debug_assert!(
-        now > 0,
-        "the system clock sits past the epoch on a working host (0 is the untouched sentinel)"
-    );
-    now
+        .map_err(|_| TlsError::Identity("system clock before epoch".to_string()))
+}
+
+/// Resolve the ALPN list: empty means the pinned placeholder, as
+/// documented — never a silently ALPN-less profile. Empty protocol
+/// strings inside the list are refused by the callers' validation.
+fn resolve_alpn(alpn: &[&[u8]]) -> Result<Vec<Vec<u8>>, TlsError> {
+    if alpn.iter().any(|p| p.is_empty()) {
+        return Err(TlsError::Identity("empty ALPN protocol".to_string()));
+    }
+    if alpn.is_empty() {
+        return Ok(ALPN_PLACEHOLDER.iter().map(|p| p.to_vec()).collect());
+    }
+    Ok(alpn.iter().map(|p| p.to_vec()).collect())
 }
 
 /// KX groups with the hybrid PQ group pinned first. The pinned provider
@@ -216,10 +227,18 @@ impl EdgeTlsProfile {
         if cert_chain.is_empty() {
             return Err(TlsError::EdgeSlotClassicalOnly("empty cert chain"));
         }
+        if hsts.max_age_secs == 0 {
+            // max-age=0 instructs clients to DELETE the HSTS policy:
+            // refusing here keeps a zeroed struct from silently
+            // disabling transport security.
+            return Err(TlsError::EdgeSlotClassicalOnly(
+                "HSTS max-age must be non-zero",
+            ));
+        }
         Ok(Self {
             cert_chain,
             key,
-            alpn: alpn.iter().map(|p| p.to_vec()).collect(),
+            alpn: resolve_alpn(alpn)?,
             hsts,
         })
     }
@@ -280,14 +299,14 @@ impl InternalMtlsProfile {
             .chain
             .first()
             .ok_or(TlsError::Identity("missing CA in chain".to_string()))?;
-        daf_crypto::verify_issued_by(ca, &identity.leaf, now_unix())?;
+        daf_crypto::verify_issued_by(ca, &identity.leaf, now_unix()?)?;
         debug_assert!(
             !identity.chain.is_empty(),
             "a verified fabric identity carries its CA chain"
         );
         Ok(Self {
             identity: identity.clone(),
-            alpn: alpn.iter().map(|p| p.to_vec()).collect(),
+            alpn: resolve_alpn(alpn)?,
         })
     }
 
@@ -378,9 +397,21 @@ impl InternalMtlsProfile {
     /// The `FabricProfile` for the fabric seam: this channel's transport
     /// identity (subject + DERs) — the sealed-envelope side comes from the
     /// keyring in `SecureMessaging`, and the pair travels as one profile.
-    pub fn transport_identity(&self) -> daf_messaging::TransportIdentity {
+    pub fn transport_identity(
+        &self,
+        common_name: impl Into<String>,
+    ) -> daf_messaging::TransportIdentity {
+        // The name is the issuer record's (IdentityMaterial does not
+        // carry it); it must be stated here — a nameless transport
+        // identity is refused by FabricProfile::validate, so minting
+        // one here would build a profile that can never connect.
+        let common_name = common_name.into();
+        assert!(
+            !common_name.is_empty(),
+            "a transport identity must be named"
+        );
         let identity = daf_messaging::TransportIdentity {
-            common_name: String::new(), // metadata lives with the issuer record
+            common_name,
             leaf_der: self.identity.leaf.der().to_vec(),
             chain_der: self
                 .identity
@@ -405,6 +436,10 @@ impl InternalMtlsProfile {
 /// `Strict-Transport-Security` with the given policy. The default policy is
 /// two years with subdomains and no preload.
 pub fn with_hsts(router: axum::Router, hsts: Hsts) -> axum::Router {
+    assert!(
+        hsts.max_age_secs >= 1,
+        "HSTS max-age must be non-zero (0 deletes the policy)"
+    );
     debug_assert!(
         hsts.value().starts_with("max-age="),
         "the middleware stamps a well-formed HSTS value"
@@ -444,6 +479,8 @@ pub struct MtlsConnector {
     client_config: Arc<::rustls::ClientConfig>,
     /// Our own leaf DER for profile parity checks.
     own_leaf: Vec<u8>,
+    /// The ALPN protocol the handshake must negotiate.
+    expected_alpn: Vec<u8>,
 }
 
 impl MtlsConnector {
@@ -455,6 +492,11 @@ impl MtlsConnector {
         Ok(Self {
             client_config: Arc::new(profile.client_config()?),
             own_leaf: profile.identity.leaf.der().to_vec(),
+            expected_alpn: profile
+                .alpn
+                .first()
+                .cloned()
+                .unwrap_or_else(|| ALPN_PLACEHOLDER[0].to_vec()),
         })
     }
 }
@@ -465,7 +507,7 @@ impl FabricConnector for MtlsConnector {
         profile: &FabricProfile,
         endpoint: &str,
     ) -> Result<FabricChannel, FabricTransportError> {
-        profile.transport.validate()?;
+        profile.validate()?;
         if profile.transport.leaf_der.is_empty() || profile.transport.leaf_der != self.own_leaf {
             // The seam pairs transport identity with THIS connector's identity;
             // a foreign profile must never ride our channel.
@@ -473,18 +515,29 @@ impl FabricConnector for MtlsConnector {
                 "profile transport identity does not match this connector",
             ));
         }
-        let server_name: ::rustls::pki_types::ServerName<'static> = endpoint
-            .split(':')
-            .next()
-            .ok_or(FabricTransportError::ProfileMismatch(
-                "unparseable endpoint",
-            ))?
+        // Endpoint is `host:port` (bracketed IPv6 supported); the host
+        // part is the TLS server name, verified against the peer cert.
+        let (host, port) = parse_endpoint(endpoint)?;
+        let server_name: ::rustls::pki_types::ServerName<'static> = host
             .to_string()
             .try_into()
             .map_err(|_| FabricTransportError::ProfileMismatch("unparseable server name"))?;
         let mut conn = ::rustls::ClientConnection::new(self.client_config.clone(), server_name)
             .map_err(|e| FabricTransportError::Connector(e.to_string()))?;
-        let mut sock = std::net::TcpStream::connect(endpoint)
+        // Bounded connect + handshake: a silent peer must not hang the
+        // fabric lane forever.
+        let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))
+            .map_err(|e| FabricTransportError::Connector(e.to_string()))?
+            .next()
+            .ok_or(FabricTransportError::ProfileMismatch(
+                "endpoint resolves to no address",
+            ))?;
+        let mut sock =
+            std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5))
+                .map_err(|e| FabricTransportError::Connector(e.to_string()))?;
+        sock.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .map_err(|e| FabricTransportError::Connector(e.to_string()))?;
+        sock.set_write_timeout(Some(std::time::Duration::from_secs(5)))
             .map_err(|e| FabricTransportError::Connector(e.to_string()))?;
         let mut stream = ::rustls::Stream {
             conn: &mut conn,
@@ -495,11 +548,22 @@ impl FabricConnector for MtlsConnector {
             .conn
             .complete_io(&mut stream.sock)
             .map_err(|e| FabricTransportError::Connector(e.to_string()))?;
-        let protocol = stream
-            .conn
-            .alpn_protocol()
-            .map(|p| String::from_utf8_lossy(p).into_owned())
-            .unwrap_or_default();
+        // The negotiated ALPN must be the profile's protocol: a peer
+        // that selects nothing (or something else) is refused, never
+        // reported as an established fabric channel.
+        let negotiated =
+            stream
+                .conn
+                .alpn_protocol()
+                .ok_or(FabricTransportError::ProfileMismatch(
+                    "peer negotiated no ALPN protocol",
+                ))?;
+        if negotiated != self.expected_alpn.as_slice() {
+            return Err(FabricTransportError::ProfileMismatch(
+                "peer negotiated an unexpected ALPN protocol",
+            ));
+        }
+        let protocol = String::from_utf8_lossy(negotiated).into_owned();
 
         Ok(FabricChannel {
             endpoint: endpoint.to_string(),
@@ -507,4 +571,30 @@ impl FabricConnector for MtlsConnector {
             protocol,
         })
     }
+}
+
+/// Parse `host:port` / `[ipv6]:port`; anything else is a typed refusal.
+fn parse_endpoint(endpoint: &str) -> Result<(&str, u16), FabricTransportError> {
+    let bad = || FabricTransportError::ProfileMismatch("unparseable endpoint");
+    if let Some(rest) = endpoint.strip_prefix('[') {
+        let (host, tail) = rest.split_once(']').ok_or_else(bad)?;
+        let port = tail
+            .strip_prefix(':')
+            .ok_or_else(bad)?
+            .parse::<u16>()
+            .map_err(|_| bad())?;
+        if host.is_empty() || port == 0 {
+            return Err(bad());
+        }
+        return Ok((host, port));
+    }
+    let (host, port) = endpoint.rsplit_once(':').ok_or_else(bad)?;
+    if host.is_empty() || host.contains(':') {
+        return Err(bad());
+    }
+    let port = port.parse::<u16>().map_err(|_| bad())?;
+    if port == 0 {
+        return Err(bad());
+    }
+    Ok((host, port))
 }

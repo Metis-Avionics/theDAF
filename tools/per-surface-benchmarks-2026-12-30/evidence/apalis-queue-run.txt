@@ -1,0 +1,30 @@
+{
+  "scope": "Apalis 1.5.0 VecDequeBackend (in-memory), single host, native Rust client, 1 producer (sequential push) + 1-concurrency worker, handler = parse-only, completion = delete-equivalent",
+  "not_scope": "NOT the Postgres-backed Apalis lane (durability not measured here); NOT production performance; NOT comparable to the parent pack's burst/admission ramp (different profile by design)",
+  "side": "thedaf-apalis",
+  "n_requested": 2000,
+  "n_received": 2000,
+  "payload_param_bytes": 256,
+  "body_bytes_on_wire": 260,
+  "wall_s": 0.016,
+  "throughput_msgs_per_s_overall": 126695.98,
+  "send_api_latency": {
+    "count": 2000,
+    "min_ms": 0.0,
+    "p50_ms": 0.001,
+    "p95_ms": 0.003,
+    "p99_ms": 0.004,
+    "max_ms": 0.044,
+    "mean_ms": 0.001
+  },
+  "end_to_end_queue_roundtrip_latency": {
+    "count": 2000,
+    "min_ms": 0.418,
+    "p50_ms": 1.836,
+    "p95_ms": 2.232,
+    "p99_ms": 2.275,
+    "max_ms": 3.04,
+    "mean_ms": 1.835
+  },
+  "error": null
+}

@@ -71,7 +71,7 @@ impl Agent {
         subject: &Subject,
     ) -> Result<Value, ToolError> {
         debug_assert!(!self.name.is_empty(), "an agent is named");
-        debug_assert!(!tool_name.is_empty(), "a tool invocation names its tool");
+        // An empty/unknown tool name is a typed Unknown below, every profile.
         let tool = self
             .tools
             .get(tool_name)
@@ -95,7 +95,7 @@ impl AgentBuilder {
     /// keys on [`Tool::name`].
     #[must_use]
     pub fn tool(mut self, tool: impl Tool + 'static) -> Self {
-        debug_assert!(!tool.name().is_empty(), "a registered tool is named");
+        assert!(!tool.name().is_empty(), "a registered tool is named");
         self.tools.push(Arc::new(tool));
         self
     }
@@ -105,6 +105,10 @@ impl AgentBuilder {
     /// per resource composed into a `DomainDataAccess`).
     #[must_use]
     pub fn generic_access(mut self, row: Arc<dyn daf_core::generic::DataAccess>) -> Self {
+        assert!(
+            self.access.is_none(),
+            "agent access source wired twice: the second wiring must not silently replace the first"
+        );
         self.access = Some(AccessSource::Generic(row));
         debug_assert!(
             matches!(self.access, Some(AccessSource::Generic(_))),
@@ -117,6 +121,10 @@ impl AgentBuilder {
     /// `delete`) as the data surface.
     #[must_use]
     pub fn application_access(mut self, daf: Arc<daf_application::DataAccess>) -> Self {
+        assert!(
+            self.access.is_none(),
+            "agent access source wired twice: the second wiring must not silently replace the first"
+        );
         self.access = Some(AccessSource::Application(daf));
         debug_assert!(
             matches!(self.access, Some(AccessSource::Application(_))),
@@ -125,14 +133,16 @@ impl AgentBuilder {
         self
     }
 
-    /// Assemble. Panics in debug on an empty name or a tool-name collision.
+    /// Assemble. Panics on a tool-name collision (never silent shadowing).
     #[must_use]
     pub fn build(self) -> Agent {
-        debug_assert!(!self.name.is_empty(), "an agent must be named");
+        assert!(!self.name.is_empty(), "an agent must be named");
         let mut tools = HashMap::new();
         for tool in self.tools {
             let previous = tools.insert(tool.name().to_string(), tool);
-            debug_assert!(previous.is_none(), "tool names must not collide");
+            // Fail closed in every profile: a colliding registration must
+            // never silently shadow the earlier tool (allowlist confusion).
+            assert!(previous.is_none(), "tool names must not collide");
         }
         Agent {
             name: self.name,

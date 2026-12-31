@@ -1,0 +1,22 @@
+[package]
+name = "daf-queue-bench"
+version = "0.1.0"
+edition = "2024"
+
+# Per-surface queue benchmark: Apalis side of the queue segment.
+# Standalone prototype crate (2026-12-30). NOT a member of the theDAF
+# workspace tree. Exists to run the IDENTICAL load profile as
+# scripts/bench_sqs.py (Floci-SQS side) against an Apalis 1.5.0
+# VecDequeBackend queue, so the queue surface is compared like-for-like.
+# In-memory backend: durability is NOT part of this segment's claim
+# (see ../segments/queue.md for the named semantic mismatch).
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+apalis = "1.5.0"
+apalis-core = "1.5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints.rust]
+warnings = "deny"

@@ -70,3 +70,33 @@ async fn moka_cache_is_the_user_selected_tier() {
     assert!(matches!(moka.tier_id(), thesix::TierId::L1));
     assert_eq!(moka.capacity(), Some(64));
 }
+
+#[tokio::test]
+async fn facade_absent_keys_and_repeated_invalidation_are_safe() {
+    let cache = native_cache();
+    // Absent-key operations are typed/empty results, never panics.
+    assert_eq!(cache.daf_get("absent-unhappy").await.unwrap(), None);
+    cache.daf_remove("absent-unhappy").await.unwrap();
+    cache.daf_invalidate("absent-unhappy").await.unwrap();
+    cache.daf_invalidate("absent-unhappy").await.unwrap();
+
+    // Generation is monotone across bumps and survives invalidation of the
+    // value (invalidation must not rewind the control plane).
+    let g1 = cache.daf_bump_generation("unhappy-gen").await.unwrap();
+    cache
+        .daf_set("unhappy-gen", DafCacheValue::Plain(b"v".to_vec()))
+        .await
+        .unwrap();
+    cache.daf_invalidate("unhappy-gen").await.unwrap();
+    let g2 = cache.daf_bump_generation("unhappy-gen").await.unwrap();
+    assert_ne!(g1, g2, "generation advanced");
+    assert_eq!(cache.daf_generation("unhappy-gen").await.unwrap(), g2);
+
+    // Overwrite replaces; remove then get is a miss, not a stale read.
+    cache
+        .daf_set("unhappy-gen", DafCacheValue::Plain(b"new".to_vec()))
+        .await
+        .unwrap();
+    cache.daf_remove("unhappy-gen").await.unwrap();
+    assert_eq!(cache.daf_get("unhappy-gen").await.unwrap(), None);
+}

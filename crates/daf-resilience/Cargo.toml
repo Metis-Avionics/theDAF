@@ -1,6 +1,6 @@
 [package]
 name = "daf-resilience"
-version = "0.1.0"
+version = "1.0.0"
 edition.workspace = true
 license.workspace = true
 description = "Resilience primitives for the Data Access Factory (DAF)"

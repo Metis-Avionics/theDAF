@@ -1,0 +1,24 @@
+[package]
+name = "daf-licence"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Disclosed licence enforcement for the Data Access Factory (DAF): ML-DSA-65 signed licence tokens, verified locally and offline; valid / grace / refused states at service start. No phone-home, no remote trigger, no data access."
+repository = "https://github.com/Metis-Avionics/theDAF"
+keywords = ["licence", "licensing", "ml-dsa", "post-quantum"]
+categories = ["authentication"]
+
+# Standalone prototype workspace root (the crate is designed to land in
+# theDAF's workspace as crates/daf-licence; see ../../DESIGN.md).
+[workspace]
+
+[dependencies]
+daf-crypto = { path = "../../../../theDAF/crates/daf-crypto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+thiserror = "2"
+
+[lints.rust]
+unsafe_code = "forbid"

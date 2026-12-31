@@ -1,0 +1,23 @@
+[package]
+name = "procpool"
+version = "0.1.0"
+edition = "2024"
+
+# Lane D prototype (2026-12-30): process pool implementing the pack's
+# explicit concurrency model (see ../CONCURRENCY-MODEL.md). Standalone
+# crate, NOT a member of the theDAF workspace. Std-only parent/worker
+# transport (pipes + line-delimited JSON); no Tokio on the pool path —
+# CPU/job code runs in child processes, never on a runtime thread.
+
+[dependencies]
+serde_json = "1"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(loom)'] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Loom is only linked when building with `--cfg loom` (see tests/loom_models.rs).
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"

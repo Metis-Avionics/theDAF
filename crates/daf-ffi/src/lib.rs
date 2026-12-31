@@ -26,14 +26,23 @@ mod pqc;
 /// PQC surface: re-export `daf_crypto::crypto` — the single
 /// `thesix::crypto` routing. C ABI `daf_ml_kem_*`/`daf_ml_dsa_*`, below.
 pub use daf_crypto::crypto;
+pub use pqc::{
+    DafKeyring, daf_bytes_free, daf_keyring_free, daf_keyring_generate, daf_keyring_key_id,
+    daf_ml_dsa_sign, daf_ml_dsa_verify, daf_ml_dsa_verifying_key, daf_ml_kem_encapsulation_key,
+    daf_ml_kem_open_self, daf_ml_kem_seal_self,
+};
 
 thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
 }
 
-static LIVE_HANDLES: OnceLock<Mutex<HashMap<usize, u64>>> = OnceLock::new();
+/// Live handles hold a strong `Arc`: an operation clones it out of the
+/// registry before use, so a concurrent `daf_data_access_free` can
+/// never drop the facade under an in-flight call (check-then-deref on
+/// a raw pointer was a use-after-free race).
+static LIVE_HANDLES: OnceLock<Mutex<HashMap<usize, Arc<DataAccess>>>> = OnceLock::new();
 
-fn live_handles() -> &'static Mutex<HashMap<usize, u64>> {
+fn live_handles() -> &'static Mutex<HashMap<usize, Arc<DataAccess>>> {
     let handles = LIVE_HANDLES.get_or_init(|| Mutex::new(HashMap::new()));
     debug_assert!(
         !handles.is_poisoned(),
@@ -43,10 +52,35 @@ fn live_handles() -> &'static Mutex<HashMap<usize, u64>> {
 }
 
 pub(crate) fn set_last_error(msg: &str) {
-    debug_assert!(!msg.is_empty(), "error message must not be empty");
-    LAST_ERROR.with(|slot| {
-        *slot.borrow_mut() = Some(CString::new(msg).unwrap());
-    });
+    // NUL bytes in a message (e.g. echoing caller input) must never
+    // panic across the C boundary: they are replaced, not unwrapped.
+    let sanitized: String = msg
+        .chars()
+        .map(|c| if c == '\0' { '?' } else { c })
+        .collect();
+    let text = if sanitized.is_empty() {
+        "error".to_string()
+    } else {
+        sanitized
+    };
+    if let Ok(cstring) = CString::new(text) {
+        LAST_ERROR.with(|slot| {
+            *slot.borrow_mut() = Some(cstring);
+        });
+    }
+}
+
+/// Clone the live handle minted by `daf_data_access_new`, or refuse:
+/// foreign, stale (freed), or fabricated pointers are never derefed,
+/// and the returned `Arc` keeps the facade alive for the whole call.
+fn handle_ref(ptr: *mut DataAccess) -> Option<Arc<DataAccess>> {
+    if ptr.is_null() {
+        return None;
+    }
+    match live_handles().lock() {
+        Ok(handles) => handles.get(&(ptr as usize)).cloned(),
+        Err(_) => None,
+    }
 }
 
 pub(crate) fn clear_last_error() {
@@ -98,7 +132,6 @@ fn map_data_access_error(err: DataAccessError) -> DafErrorCode {
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 
 fn runtime() -> &'static tokio::runtime::Runtime {
-    debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
     RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().expect("failed to create tokio runtime"))
 }
 
@@ -106,23 +139,27 @@ fn block_on<F>(f: F) -> F::Output
 where
     F: std::future::Future,
 {
-    debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
-    runtime().block_on(f)
+    let runtime = runtime();
+    debug_assert!(RUNTIME.get().is_some(), "runtime initialised before use");
+    runtime.block_on(f)
 }
 
-fn validate_utf8_cstr(ptr: *const c_char, label: &str) -> Result<&'static str, DataAccessError> {
-    debug_assert!(
-        !ptr.is_null(),
-        "null ptr must be caught before validate_utf8_cstr"
-    );
+fn validate_utf8_cstr(ptr: *const c_char, label: &str) -> Result<String, DataAccessError> {
+    // Null is caller input at this boundary: a typed refusal below, in
+    // every profile — never a debug-only assert.
     if ptr.is_null() {
         set_last_error(&format!("null pointer: {label}"));
         return Err(ValidationError::new(format!("null pointer: {label}")).into());
     }
-    unsafe { CStr::from_ptr(ptr) }.to_str().map_err(|_| {
-        set_last_error(&format!("invalid utf-8 in {label}"));
-        ValidationError::new(format!("invalid utf-8 in {label}")).into()
-    })
+    // Copied out immediately: no borrowed C string is held across the
+    // async operation, so the caller freeing it mid-call cannot dangle.
+    unsafe { CStr::from_ptr(ptr) }
+        .to_str()
+        .map(str::to_string)
+        .map_err(|_| {
+            set_last_error(&format!("invalid utf-8 in {label}"));
+            ValidationError::new(format!("invalid utf-8 in {label}")).into()
+        })
 }
 
 /// Builds the default facade handle (in-memory repository, native cache, the
@@ -138,9 +175,23 @@ pub extern "C" fn daf_data_access_new() -> *mut DataAccess {
             "fib".to_string(),
             Arc::new(FibonacciDP::new()) as Arc<dyn daf_core::Algorithm>,
         );
-        let daf = DataAccess::new(repo, cache, Some(algorithms), None);
-        let raw = Box::into_raw(Box::new(daf));
-        live_handles().lock().unwrap().insert(raw as usize, 0);
+        // The C handle is an in-process, trusted-local embedding: the
+        // unauthenticated + unsigned-cache decisions are named here,
+        // explicitly, at the one place they are made.
+        let daf = DataAccess::new(repo, cache, Some(algorithms), None)
+            .allow_unauthenticated()
+            .allow_unsigned_cache();
+        let daf = Arc::new(daf);
+        let raw = Arc::into_raw(daf.clone()) as *mut DataAccess;
+        match live_handles().lock() {
+            Ok(mut handles) => {
+                handles.insert(raw as usize, daf);
+            }
+            Err(_) => {
+                drop(unsafe { Arc::from_raw(raw) });
+                return std::ptr::null_mut();
+            }
+        }
         raw
     }) {
         Ok(ptr) => ptr,
@@ -159,13 +210,17 @@ pub extern "C" fn daf_data_access_free(ptr: *mut DataAccess) -> c_int {
         return DafErrorCode::InvalidArgument as c_int;
     }
     let handle = ptr as usize;
-    let mut handles = live_handles().lock().unwrap();
-    if !handles.contains_key(&handle) {
+    let mut handles = match live_handles().lock() {
+        Ok(handles) => handles,
+        Err(_) => return DafErrorCode::InternalError as c_int,
+    };
+    if handles.remove(&handle).is_none() {
         return DafErrorCode::InvalidArgument as c_int;
     }
-    handles.remove(&handle);
     drop(handles);
-    unsafe { drop(Box::from_raw(ptr)) };
+    // Release the raw-pointer strong count; in-flight calls hold their
+    // own clones and finish safely.
+    unsafe { drop(Arc::from_raw(ptr)) };
     DafErrorCode::Ok as c_int
 }
 
@@ -191,18 +246,21 @@ pub extern "C" fn daf_query(
     user_id: *const c_char,
 ) -> c_int {
     clear_last_error();
-    if ptr.is_null() {
-        set_last_error("null DataAccess pointer");
+    let Some(daf) = handle_ref(ptr) else {
+        set_last_error("null or foreign DataAccess pointer");
         return DafErrorCode::InvalidArgument as c_int;
-    }
+    };
     let result = catch_panic(|| {
         let rid = validate_utf8_cstr(resource_id, "resource_id")?;
         let uid_str = if user_id.is_null() {
             None
         } else {
-            Some(validate_utf8_cstr(user_id, "user_id")?.to_string())
+            let value = validate_utf8_cstr(user_id, "user_id")?;
+            if value.is_empty() {
+                return Err(ValidationError::new("user_id must not be empty").into());
+            }
+            Some(value)
         };
-        let daf = unsafe { &*ptr };
         block_on(async move {
             let info = QueryInfo {
                 resource_id: ResourceId::new(rid),
@@ -210,7 +268,7 @@ pub extern "C" fn daf_query(
                 algorithm: None,
             };
             let uid_ref = uid_str.as_ref().map(UserId::new);
-            (*daf).query(info, uid_ref.as_ref()).await
+            daf.query(info, uid_ref.as_ref()).await
         })
     });
 
@@ -233,24 +291,27 @@ pub extern "C" fn daf_post(
     user_id: *const c_char,
 ) -> c_int {
     clear_last_error();
-    if ptr.is_null() {
-        set_last_error("null DataAccess pointer");
+    let Some(daf) = handle_ref(ptr) else {
+        set_last_error("null or foreign DataAccess pointer");
         return DafErrorCode::InvalidArgument as c_int;
-    }
+    };
     let result = catch_panic(|| {
         let resource_type = validate_utf8_cstr(resource_type, "resource_type")?;
         let uid_str = if user_id.is_null() {
             None
         } else {
-            Some(validate_utf8_cstr(user_id, "user_id")?.to_string())
+            let value = validate_utf8_cstr(user_id, "user_id")?;
+            if value.is_empty() {
+                return Err(ValidationError::new("user_id must not be empty").into());
+            }
+            Some(value)
         };
-        let daf = unsafe { &*ptr };
         let info = PostInfo {
-            resource_type: resource_type.to_string(),
+            resource_type,
             data: HashMap::new(),
         };
         let uid_ref = uid_str.as_ref().map(UserId::new);
-        block_on(async move { (*daf).post(info, uid_ref.as_ref()).await })
+        block_on(async move { daf.post(info, uid_ref.as_ref()).await })
     });
 
     match result {
@@ -272,24 +333,27 @@ pub extern "C" fn daf_put(
     user_id: *const c_char,
 ) -> c_int {
     clear_last_error();
-    if ptr.is_null() {
-        set_last_error("null DataAccess pointer");
+    let Some(daf) = handle_ref(ptr) else {
+        set_last_error("null or foreign DataAccess pointer");
         return DafErrorCode::InvalidArgument as c_int;
-    }
+    };
     let result = catch_panic(|| {
         let rid = validate_utf8_cstr(resource_id, "resource_id")?;
         let uid_str = if user_id.is_null() {
             None
         } else {
-            Some(validate_utf8_cstr(user_id, "user_id")?.to_string())
+            let value = validate_utf8_cstr(user_id, "user_id")?;
+            if value.is_empty() {
+                return Err(ValidationError::new("user_id must not be empty").into());
+            }
+            Some(value)
         };
-        let daf = unsafe { &*ptr };
         let info = PutInfo {
             resource_id: ResourceId::new(rid),
             data: HashMap::new(),
         };
         let uid_ref = uid_str.as_ref().map(UserId::new);
-        block_on(async move { (*daf).put(info, uid_ref.as_ref()).await })
+        block_on(async move { daf.put(info, uid_ref.as_ref()).await })
     });
 
     match result {
@@ -311,23 +375,26 @@ pub extern "C" fn daf_delete(
     user_id: *const c_char,
 ) -> c_int {
     clear_last_error();
-    if ptr.is_null() {
-        set_last_error("null DataAccess pointer");
+    let Some(daf) = handle_ref(ptr) else {
+        set_last_error("null or foreign DataAccess pointer");
         return DafErrorCode::InvalidArgument as c_int;
-    }
+    };
     let result = catch_panic(|| {
         let rid = validate_utf8_cstr(resource_id, "resource_id")?;
         let uid_str = if user_id.is_null() {
             None
         } else {
-            Some(validate_utf8_cstr(user_id, "user_id")?.to_string())
+            let value = validate_utf8_cstr(user_id, "user_id")?;
+            if value.is_empty() {
+                return Err(ValidationError::new("user_id must not be empty").into());
+            }
+            Some(value)
         };
-        let daf = unsafe { &*ptr };
         let info = DeleteInfo {
             resource_id: ResourceId::new(rid),
         };
         let uid_ref = uid_str.as_ref().map(UserId::new);
-        block_on(async move { (*daf).delete(info, uid_ref.as_ref()).await })
+        block_on(async move { daf.delete(info, uid_ref.as_ref()).await })
     });
 
     match result {

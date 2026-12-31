@@ -50,19 +50,24 @@ async fn test_factory_stores_dependencies() {
     algorithms.insert("counting".to_string(), Arc::new(CountingAlgorithm));
     let authorizer: Arc<dyn Authorizer> = Arc::new(NoopAuthorizer);
 
-    let factory = DataAccessFactory::new(
-        repo.clone(),
-        cache.clone(),
-        Some(algorithms.clone()),
-        Some(authorizer.clone()),
-    );
+    let factory = DataAccessFactory::new(repo, cache, Some(algorithms), Some(authorizer))
+        .allow_unsigned_cache();
     let daf = factory.create();
 
-    let (repo_out, cache_out, algs_out) = daf.get_components();
-    assert!(Arc::ptr_eq(&repo_out, &repo));
-    assert!(Arc::ptr_eq(&cache_out, &cache));
-    assert_eq!(algs_out.len(), 1);
-    assert!(algs_out.contains_key("counting"));
+    // Dependencies are proven wired behaviorally: there is deliberately
+    // no `get_components` extraction to assert pointer identity through
+    // (round-two sweep — extraction bypassed authorizer + generation).
+    let result = daf
+        .post(
+            PostInfo {
+                resource_type: "widget".to_string(),
+                data: HashMap::new(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(result.success);
 }
 
 #[tokio::test]
@@ -70,7 +75,9 @@ async fn test_factory_create_returns_usable_data_access() {
     let repo: Arc<dyn Repository<JsonValue>> = Arc::new(MemoryRepository::new());
     let cache: Arc<DafCache> = native_cache();
 
-    let factory = DataAccessFactory::new(repo, cache, None, None);
+    let factory = DataAccessFactory::new(repo, cache, None, None)
+        .allow_unauthenticated()
+        .allow_unsigned_cache();
     let daf = factory.create();
 
     let result = daf

@@ -216,6 +216,16 @@ impl WorkerPoolConfig {
         self.validate_bound_counts()?;
         self.validate_windows()?;
         self.validate_retention()?;
+        // A fabric lane with a nameless/chainless identity is not a
+        // fabric lane: refuse at config time, not at first dispatch.
+        if let WorkerTransport::Fabric(profile) = &self.transport
+            && profile.validate().is_err()
+        {
+            return Err(ConfigError::Policy {
+                field: "transport",
+                why: "fabric profile identity must be named and chained",
+            });
+        }
         debug_assert!(
             self.transport_matches_kind(),
             "the policy names its transport"

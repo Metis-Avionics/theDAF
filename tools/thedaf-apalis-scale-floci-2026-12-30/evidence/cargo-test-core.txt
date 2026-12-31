@@ -1,0 +1,34 @@
+   Compiling daf-apalis-scale-demo v0.1.0 (/home/hatch/workspace/metis/finish/thedaf-apalis-scale-floci-2026-12-30/demo)
+warning: unused dependency `futures`
+  --> Cargo.toml:16:1
+   |
+16 | futures = "0.3"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `futures`
+warning: `daf-apalis-scale-demo` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 11.21s
+     Running unittests src/lib.rs (target/debug/build/daf-apalis-scale-demo/e5ac36f286727e3f/out/daf_apalis_scale_demo-e5ac36f286727e3f)
+
+running 4 tests
+test tests::admission_sheds_beyond_bound_and_counts ... ok
+test tests::pool_exhaustion_is_typed_and_fail_closed ... ok
+test tests::cpu_fallback_verdict_equality ... ok
+test tests::idempotency_dedupes_redelivery ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/main.rs (target/debug/build/daf-apalis-scale-demo/31ae949bd835ee3b/out/daf_apalis_scale_demo-31ae949bd835ee3b)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests daf_apalis_scale_demo
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+EXIT=0

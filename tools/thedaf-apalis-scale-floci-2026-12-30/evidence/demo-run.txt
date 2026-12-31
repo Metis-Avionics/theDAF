@@ -1,0 +1,142 @@
+   Compiling daf-apalis-scale-demo v0.1.0 (/home/hatch/workspace/metis/finish/thedaf-apalis-scale-floci-2026-12-30/demo)
+warning: unused dependency `futures`
+  --> Cargo.toml:16:1
+   |
+16 | futures = "0.3"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `futures`
+warning: `daf-apalis-scale-demo` (manifest) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 7.78s
+     Running `target/release/daf-apalis-scale-demo`
+{
+  "scope": "prototype crate scope, this host, in-memory backend (VecDequeBackend); durability unproven",
+  "host_note": "sandbox VM, no GPU; wgpu figures MODELLED/OWED",
+  "backend": "apalis 1.5.0 VecDequeBackend (in-memory, Clone-shared producer/worker); MemoryStorage is not shareable in 1.5.0 (not Clone; Shared needs WireFormatBackend, unimplemented for it). Admission bound is this crate's mpsc queue, NOT the backend (internally unbounded)",
+  "kpi_engine": "hand-rolled fallback (polars-stage feature not built)",
+  "gpu_adapter": null,
+  "gpu_status": "no adapter: CPU fallback, verdicts identical (tested)",
+  "config": {
+    "admission_bound": 64,
+    "bursts": [
+      16,
+      64,
+      256,
+      1024,
+      4096
+    ],
+    "payload_bytes": 2048,
+    "pool_capacity": 8,
+    "pool_slot_bytes": 8192,
+    "rate_limit": "2000 per 1s",
+    "worker_concurrency": 4
+  },
+  "steps": [
+    {
+      "step": 0,
+      "offered": 16,
+      "admitted": 16,
+      "shed_admission": 0,
+      "completed": 16,
+      "deduped": 0,
+      "shed_pool": 0,
+      "errors": 0,
+      "queue_depth_max": 6,
+      "pool_peak_in_use": 4,
+      "latency_p50_us": 2743,
+      "latency_p95_us": 3806,
+      "latency_p99_us": 3806,
+      "latency_mean_us": 2426.125,
+      "latency_max_us": 3806
+    },
+    {
+      "step": 1,
+      "offered": 64,
+      "admitted": 64,
+      "shed_admission": 0,
+      "completed": 64,
+      "deduped": 0,
+      "shed_pool": 0,
+      "errors": 0,
+      "queue_depth_max": 7,
+      "pool_peak_in_use": 4,
+      "latency_p50_us": 10497,
+      "latency_p95_us": 17311,
+      "latency_p99_us": 18315,
+      "latency_mean_us": 10453.4375,
+      "latency_max_us": 18315
+    },
+    {
+      "step": 2,
+      "offered": 256,
+      "admitted": 175,
+      "shed_admission": 81,
+      "completed": 175,
+      "deduped": 0,
+      "shed_pool": 0,
+      "errors": 0,
+      "queue_depth_max": 0,
+      "pool_peak_in_use": 4,
+      "latency_p50_us": 21566,
+      "latency_p95_us": 41370,
+      "latency_p99_us": 43326,
+      "latency_mean_us": 21998.674285714285,
+      "latency_max_us": 43330
+    },
+    {
+      "step": 3,
+      "offered": 1024,
+      "admitted": 288,
+      "shed_admission": 736,
+      "completed": 288,
+      "deduped": 0,
+      "shed_pool": 0,
+      "errors": 0,
+      "queue_depth_max": 0,
+      "pool_peak_in_use": 4,
+      "latency_p50_us": 36338,
+      "latency_p95_us": 67633,
+      "latency_p99_us": 70701,
+      "latency_mean_us": 35905.583333333336,
+      "latency_max_us": 71624
+    },
+    {
+      "step": 4,
+      "offered": 4096,
+      "admitted": 424,
+      "shed_admission": 3672,
+      "completed": 424,
+      "deduped": 0,
+      "shed_pool": 0,
+      "errors": 0,
+      "queue_depth_max": 64,
+      "pool_peak_in_use": 4,
+      "latency_p50_us": 58609,
+      "latency_p95_us": 104432,
+      "latency_p99_us": 109352,
+      "latency_mean_us": 58423.80896226415,
+      "latency_max_us": 110322
+    }
+  ],
+  "totals": {
+    "admitted": 967,
+    "completed": 967,
+    "deduped": 0,
+    "errors": 0,
+    "handler_invocations": 967,
+    "handler_peak_in_flight": 4,
+    "offered": 5456,
+    "records": 967,
+    "shed_admission": 4489,
+    "shed_pool": 0
+  },
+  "pool": {
+    "allocations": 4,
+    "reuses": 963,
+    "peak_in_use": 4,
+    "in_use": 0,
+    "capacity": 8
+  }
+}
+EXIT=0

@@ -13,11 +13,8 @@ struct TransientFault;
 
 impl RetryClass for TransientFault {
     fn failure_class(&self) -> FailureClass {
-        debug_assert_eq!(
-            self.failure_class(),
-            FailureClass::Transient,
-            "the model fault"
-        );
+        // No self-referential debug_assert here: it recursed to a stack
+        // overflow in debug (hidden while the soak lane never executed).
         FailureClass::Transient
     }
 }

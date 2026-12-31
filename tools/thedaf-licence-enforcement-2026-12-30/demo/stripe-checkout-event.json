@@ -1,0 +1,1 @@
+{"data":{"object":{"customer_email":"buyer@example.example","id":"cs_prototype_1","metadata":{"grace_days":"30","licensee":"Example Council","scope":"directus-rs","term_days":"365"},"payment_intent":"pi_prototype_123"}},"id":"evt_prototype_1","type":"checkout.session.completed"}

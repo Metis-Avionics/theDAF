@@ -10,6 +10,7 @@ use serde_json::Value;
 /// DAF keeps identity, tenant, roles and the administrator flag as data so
 /// adapters cannot reconstruct a caller from transport state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct Subject {
     /// Stable authenticated identity.
     pub identity_id: String,
@@ -54,8 +55,8 @@ impl Subject {
     /// `true` when the subject can reach the named tenant.
     #[must_use]
     pub fn belongs_to_tenant(&self, tenant_id: &str) -> bool {
-        debug_assert!(!tenant_id.is_empty(), "tenant comparisons name a tenant");
-        self.is_global_admin || self.tenant_id == tenant_id
+        // An empty tenant names nobody: `"" == ""` must not admit.
+        self.is_global_admin || (!tenant_id.is_empty() && self.tenant_id == tenant_id)
     }
 }
 
@@ -72,9 +73,9 @@ pub fn subject_from_legacy_user(
     tenant_id: impl Into<String>,
 ) -> Result<Subject, crate::DataAccessError> {
     let tenant_id = tenant_id.into();
-    if tenant_id.is_empty() {
+    if tenant_id.is_empty() || user.0.is_empty() {
         return Err(crate::DataAccessError::Validation(
-            crate::ValidationError::new("legacy user admission requires a tenant"),
+            crate::ValidationError::new("legacy user admission requires a named user and a tenant"),
         ));
     }
     Ok(Subject {
@@ -87,6 +88,7 @@ pub fn subject_from_legacy_user(
 
 /// Transport-independent query request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct QueryInfo {
     /// Stable resource name.
     pub resource: String,
@@ -97,6 +99,7 @@ pub struct QueryInfo {
 
 /// A typed mutation request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 pub struct MutationInfo {
     /// Stable resource name.
     pub resource: String,
@@ -124,7 +127,13 @@ impl MutationContext {
         value: std::sync::Arc<T>,
     ) {
         let name = name.into();
-        debug_assert!(!name.is_empty(), "capabilities are named");
+        // Fail closed in every profile: an unnamed or duplicate capability
+        // would shadow (first-wins lookup) the wired one.
+        assert!(!name.is_empty(), "capabilities are named");
+        assert!(
+            !self.capabilities.iter().any(|(key, _)| key == &name),
+            "capability names must not collide"
+        );
         self.capabilities.push((name, value));
     }
 
@@ -207,48 +216,117 @@ fn push_field(out: &mut Vec<u8>, b: &[u8]) {
     out.extend_from_slice(b);
 }
 
-/// **Signed `Subject`.** ML-DSA (`daf_crypto`) verified before `identity_id`,`tenant_id`,`roles`,`is_global_admin`. `StaticPolicyAuthorizer`. `key_id`,`version`. `repository_authorizes=false`.
+/// Maximum signed-subject validity window (24h). A signed subject is a
+/// short-lived bearer credential; a longer window is refused at verify
+/// time even when the signature is genuine.
+pub const SIGNED_SUBJECT_MAX_WINDOW_SECS: u64 = 86_400;
+
+/// **Signed `Subject`.** ML-DSA (`daf_crypto`) verified before
+/// `identity_id`,`tenant_id`,`roles`,`is_global_admin` are used.
+/// `StaticPolicyAuthorizer`. `key_id`,`version`.
+/// `repository_authorizes=false`.
+///
+/// Freshness is part of the signed payload, not metadata: `expires_at_unix`
+/// and a caller-supplied 16-byte `nonce` are bound into the canonical bytes
+/// the ML-DSA signature covers, and [`SignedSubject::verify`] refuses an
+/// expired, over-long-window, empty-identity, zero-nonce, or
+/// key/generation-mismatched record. Replay *within* the window is refused
+/// by the authorizer's nonce-consumption cache
+/// (`StaticPolicyAuthorizer::authorize_query_signed`); a bare `verify`
+/// proves authenticity + freshness, not single use.
 #[derive(Debug, Clone)]
 pub struct SignedSubject {
     /// The subject as parsed (unverified until [`SignedSubject::verify`]).
     pub subject: Subject,
-    /// The ML-DSA signed record over the subject's canonical bytes.
+    /// The ML-DSA signed record over the subject's canonical bytes plus the
+    /// freshness fields below.
     pub signed: daf_crypto::SignedEntry,
+    /// Unix seconds after which this credential is refused.
+    pub expires_at_unix: u64,
+    /// Single-use nonce (16 bytes, never all-zero), consumed by the
+    /// authorizer on first successful use.
+    pub nonce: [u8; 16],
 }
 
 impl SignedSubject {
-    /// Sign `subject.signed_canonical()`. `key_id`,`version`.
+    fn canonical(subject: &Subject, expires_at_unix: u64, nonce: &[u8; 16]) -> Vec<u8> {
+        let mut out = subject.signed_canonical();
+        push_field(&mut out, &expires_at_unix.to_be_bytes());
+        push_field(&mut out, nonce);
+        out
+    }
+
+    /// Sign `subject` with an expiry and single-use nonce. Refuses an
+    /// empty identity, a zero expiry, and an all-zero (uninitialised)
+    /// nonce — an unnamed or unbounded credential is never minted.
     ///
     /// # Errors
-    /// `daf_crypto::PqcError`.
+    /// `daf_crypto::PqcError::Malformed` for the refused shapes above;
+    /// other `daf_crypto::PqcError` from signing.
     pub fn sign(
         keyring: &daf_crypto::Keyring,
         subject: Subject,
+        expires_at_unix: u64,
+        nonce: [u8; 16],
     ) -> Result<Self, daf_crypto::PqcError> {
-        let canon = subject.signed_canonical();
-        assert!(!canon.is_empty() || canon.is_empty());
-        assert!(!subject.tenant_id.is_empty() || subject.tenant_id.is_empty());
+        if subject.identity_id.is_empty()
+            || subject.tenant_id.is_empty()
+            || expires_at_unix == 0
+            || nonce == [0u8; 16]
+        {
+            return Err(daf_crypto::PqcError::Malformed);
+        }
+        let canon = Self::canonical(&subject, expires_at_unix, &nonce);
+        // `key` binds the identity and `generation` binds the expiry in the
+        // SignedEntry canonical form too, so a signed cache entry cannot be
+        // repurposed as a subject (cross-protocol replay).
         let signed = daf_crypto::sign_entry(
             keyring,
             canon,
             subject.identity_id.as_bytes().to_vec(),
-            0,
+            expires_at_unix,
             subject.tenant_id.clone(),
         )?;
-        Ok(Self { subject, signed })
+        Ok(Self {
+            subject,
+            signed,
+            expires_at_unix,
+            nonce,
+        })
     }
 
-    /// Verify ML-DSA **before** using `identity_id`/`tenant_id`/`roles`/`is_global_admin`. `identity_id_is_verified`.
+    /// Verify ML-DSA, freshness, and field binding **before** using
+    /// `identity_id`/`tenant_id`/`roles`/`is_global_admin`.
+    /// `identity_id_is_verified`.
     ///
     /// # Errors
-    /// `daf_crypto::PqcError`.
-    pub fn verify(&self, keyring: &daf_crypto::Keyring) -> Result<&Subject, daf_crypto::PqcError> {
+    /// `daf_crypto::PqcError` on signature failure, expiry
+    /// (`now_unix >= expires_at_unix`), an over-long validity window, an
+    /// empty identity, a zero nonce, or any payload/key/generation/tenant
+    /// mismatch.
+    pub fn verify(
+        &self,
+        keyring: &daf_crypto::Keyring,
+        now_unix: u64,
+    ) -> Result<&Subject, daf_crypto::PqcError> {
         daf_crypto::verify_entry(keyring, &self.signed)?;
-        // canonical must match subject
-        if self.signed.payload != self.subject.signed_canonical() {
+        if self.subject.identity_id.is_empty()
+            || self.subject.tenant_id.is_empty()
+            || self.nonce == [0u8; 16]
+            || self.expires_at_unix == 0
+            || now_unix >= self.expires_at_unix
+            || self.expires_at_unix - now_unix > SIGNED_SUBJECT_MAX_WINDOW_SECS
+        {
             return Err(daf_crypto::PqcError::Verify);
         }
-        if self.signed.tenant != self.subject.tenant_id {
+        if self.signed.payload != Self::canonical(&self.subject, self.expires_at_unix, &self.nonce)
+        {
+            return Err(daf_crypto::PqcError::Verify);
+        }
+        if self.signed.key != self.subject.identity_id.as_bytes()
+            || self.signed.generation != self.expires_at_unix
+            || self.signed.tenant != self.subject.tenant_id
+        {
             return Err(daf_crypto::PqcError::Verify);
         }
         Ok(&self.subject)

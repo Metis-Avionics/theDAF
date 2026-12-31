@@ -285,3 +285,51 @@ fn zero_policies_are_typed_refusals() {
         "the clock-owning path reads the frozen timeline: {opened:?}"
     );
 }
+
+#[test]
+fn success_while_open_neither_recovers_nor_cleans_the_count() {
+    // Unhappy path (2026-12-19, found by executing the soak lane): a claim
+    // admitted before the breaker opened completes while Open. Only a
+    // probe verifies recovery — the stale success must not clean the
+    // count (a failing state never reports a clean count) or close.
+    let (mut breaker, _) = breaker(2, 10);
+    let _ = breaker.on_failure_at(&TransientFault, 0);
+    let opened = breaker.on_failure_at(&TransientFault, 1);
+    assert!(matches!(opened, Some(BreakerEvent::Opened { .. })));
+    assert_eq!(breaker.state(), BreakerState::Open);
+    let stale = breaker.on_success_at(2);
+    assert!(stale.is_none(), "no recovery without a probe: {stale:?}");
+    assert_eq!(breaker.state(), BreakerState::Open, "still open");
+    assert_eq!(
+        breaker.consecutive_failures(),
+        2,
+        "the count survives a stale success"
+    );
+}
+
+#[test]
+fn half_open_probe_failure_below_threshold_reopens_loudly() {
+    // Unhappy path (2026-12-19, found by executing the all-features lane):
+    // a sub-threshold transient opens the quiet window; the probe then
+    // falls forward with the count still below threshold. That is a loud
+    // reopen, not an invariant violation.
+    let (mut breaker, _) = breaker(5, 10);
+    let quiet = breaker.on_failure_at(&TransientFault, 0);
+    assert!(quiet.is_none(), "sub-threshold is the quiet window");
+    assert!(
+        matches!(breaker.may_claim_at(10), BreakerDecision::GrantProbe(_)),
+        "the passed window grants the probe"
+    );
+    let reopened = breaker.on_failure_at(&TransientFault, 11);
+    assert!(
+        matches!(
+            reopened,
+            Some(BreakerEvent::Opened {
+                consecutive_failures: 2,
+                ..
+            })
+        ),
+        "the probe falling forward reopens loudly: {reopened:?}"
+    );
+    assert_eq!(breaker.state(), BreakerState::Open);
+}

@@ -199,9 +199,10 @@ impl LeakyBucket {
     pub fn try_acquire_at(&mut self, weight: u32, now_ms: u64) -> Result<bool, BucketError> {
         let weight = u64::from(weight);
         if weight == 0 {
-            // The documented no-op: zero-weight asks for nothing, gets it.
-            debug_assert!(weight == 0, "the zero-weight lane is documented");
-            return Ok(true);
+            // Zero weight is refused, never granted: a caller that
+            // computed weight 0 from a request must not bypass the
+            // limiter by asking for nothing.
+            return Ok(false);
         }
         debug_assert!(weight >= 1, "the unit lane starts at one token");
         if weight > self.capacity {

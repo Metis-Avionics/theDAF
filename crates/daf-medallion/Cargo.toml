@@ -1,0 +1,28 @@
+[package]
+name = "daf-medallion"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bronze/silver/gold medallion ingestion for the Data Access Factory (DAF), gold projected over daf-six"
+repository.workspace = true
+keywords = ["data-access", "medallion", "ingestion", "lineage"]
+categories = ["data-structures"]
+
+[dependencies]
+# The thesix-facing façade: gold context records are projected through the
+# native cache ladder (DafCache/DafCacheExt) instead of a second store.
+daf-six.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+jiff.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true
+[package.metadata.docs.rs]
+all-features = true

@@ -15,7 +15,7 @@
 
 [spec]
 name = "theDAF"
-version = "0.3.4"
+version = "1.0.0"
 kind = "data-access-facade"
 status = "architectural-revision"
 
@@ -210,7 +210,7 @@ p = "thesix::StrictPolicy"
 
 [crypto]
 crate = "daf-crypto"
-version = "0.3.4"
+version = "1.0.0"
 single_surface = true
 c_abi_marshalling_only_in_daf_ffi = true
 messaging_canonicalization = "daf_crypto::sealed_canonical_bytes"
@@ -251,7 +251,7 @@ proof = "crates/daf-crypto/tests/envelope.rs: sealed_record_json_codec_round_tri
 
 [daf_six]
 crate = "daf-six"
-version = "0.3.4"
+version = "1.0.0"
 reexport_only_no_moves = true
 surface = "Generation | DafCache | DafCacheValue | cache_context | native_cache | DafCacheExt | MokaCache | CacheError+From<thesix::CacheError>"
 consumer = "mitred-graph (optional path dep behind the daf-six feature)"
@@ -270,7 +270,7 @@ proof = "crates/daf-six/tests/facade.rs: the façade suite exercises every expor
 
 [agents]
 crate = "daf-agents"
-version = "0.1.0"
+version = "1.0.0"
 rig_pin = "=0.48.0-rc.2"
 rig_default_features_off = true
 data_access_only = true
@@ -304,7 +304,7 @@ proof = "crates/daf-agents/tests/agents.rs: noop_tool_runs_through_the_builder r
 
 [tls]
 crate_owner = "daf-http (profiles, termination) | daf-crypto (certificate material, InternalCa) | daf-messaging (fabric seam)"
-version = "0.3.4"
+version = "1.0.0"
 # Exact pins — the TLS semantics live entirely in the pinned upstream. All on
 # the STABLE line: rustls 0.24 is still 0.24.0-dev.3 and is deliberately not
 # taken (the semantics the profiles need — hybrid X25519MLKEM768 kx,
@@ -403,7 +403,7 @@ proof = "crates/daf-messaging/src/transport.rs: loom_decision (module-doc compil
 
 [workers]
 crate_owner = "daf-messaging::worker"
-version = "0.3.4"
+version = "1.0.0"
 # The platform ruling, held as a contract clause: daf-messaging is the job
 # substrate wherever the Node app would ALSO have run background workers.
 substrate_rule = "api/src/schedules → schedule.<name> | flows.ts async ops → flow.<operation> | mailer queue → mail.send | export/bulk → export.<shard>"
@@ -509,7 +509,7 @@ proof = "crates/daf-messaging/tests/worker_runner.rs: soak_worker_storm_bounded_
 
 [resilience]
 crate = "daf-resilience"
-version = "0.1.0"
+version = "1.0.0"
 tokio_free_core = true
 sync_only = true
 forbid_unsafe = true
@@ -610,3 +610,82 @@ proof = "crates/daf-messaging/tests/worker_pool.rs: transient_failures_retry_wit
 [[gates.binding]]
 clause = "resilience.worker_class_delegation"
 proof = "crates/daf-messaging/tests/worker_pool.rs: terminal_failures_dead_letter_immediately_without_breaker_feed"
+
+# ---------------------------------------------------------------------------
+# Unhappy path — always walk it (2026-12-19 programme): loom, negative /
+# fail-closed, bounded fuzz, proptest, soak and contract tests, with named
+# proving tests that EXECUTE in a gate. A battery that only compiles
+# (feature-gated tests under clippy --all-features) or only skips
+# (flag-gated soak under the default gate) is a gap, not coverage.
+# Full audit: docs/unhappy-path-audit-2026-12-19.md.
+# ---------------------------------------------------------------------------
+
+[unhappy]
+gate_wiring = "CI executes three Rust test lanes: cargo test --workspace (default features), cargo test --workspace --all-features --locked (the loom models + token-bucket battery execute, not merely compile), and the soak lane with DAF_TLS_SOAK=1 DAF_WORKERS_SOAK=1 DAF_RESILIENCE_SOAK=1 (the three bounded storms execute, not merely skip)"
+loom = "daf-messaging pool model + daf-resilience breaker model, feature-gated, executed by the all-features lane; daf-six is re-export-only (no scheduling surface of its own — loom not warranted, contention invariant instead); the transport seam loom decision stands (straight-line blocking connect)"
+negative = "every trust boundary refuses typed in every profile: debug_assert is never the only guard on caller input (HTTP empty resource_type, FFI null/invalid-UTF-8, empty recipient key, unsigned frame, fib range, agent tool-name collision, over-cap job body)"
+fuzz = "bounded in-gate fuzz adopted (proptest arbitrary bytes at HTTP body/path, sealed-JSON, PEM/DER/PKCS8, canonical envelope and topic codecs — never panic, never 500); cargo-fuzz/libFuzzer not adopted: it needs a nightly toolchain and an out-of-workspace target crate whose battery would not execute in the stable gate, which is the gap this section exists to close"
+proptest = "identity codec, envelope codec, bucket/retry invariants (pre-existing) plus subject canonical injectivity, config-validation implication, HTTP arbitrary input, codec arbitrary bytes (2026-12-19)"
+soak = "three flag-gated bounded storms (TLS handshake, worker, resilience), executed by the CI soak lane"
+contract = "this section plus the gates.binding rows below, machine-checked by tests/unit/test_architecture_contract.py TestUnhappyClauses (clauses bound, strict proofs name real tests, CI lanes present)"
+closures = "no signed-tool-call surface exists in daf-agents (Subject is unsigned there; the signed boundary is daf-core SignedSubject — expiry + nonce, freshness-checked, single-use via authorizer replay cache since the 2026-12-19 fail-open sweep, docs/fail-open-audit-2026-12-19.md); no cargo-fuzz target (see fuzz)"
+
+[[gates.binding]]
+clause = "unhappy.gate_wiring"
+proof = ".github/workflows/ci.yml: the rust-test-all-features job executes feature-gated tests and the soak job sets all three DAF_*_SOAK flags (machine-checked by TestUnhappyClauses)"
+
+[[gates.binding]]
+clause = "unhappy.http_router"
+proof = "crates/daf-http/tests/router_unhappy.rs: unauthenticated_requests_are_forbidden_on_every_route + malformed_json_and_wrong_shapes_are_client_errors_never_500 + unknown_routes_wrong_methods_and_missing_resources_are_4xx + identity_resolution_failure_projects_by_error_class"
+
+[[gates.binding]]
+clause = "unhappy.ffi_boundary"
+proof = "crates/daf-ffi/tests/ffi_tests.rs: ffi_error_code_values_are_the_stable_contract + ffi_null_arguments_are_invalid_argument_never_a_crash + ffi_invalid_utf8_and_empty_names_are_validation_failures + ffi_missing_resource_is_not_found_and_post_query_round_trips"
+
+[[gates.binding]]
+clause = "unhappy.cli_parity"
+proof = "crates/daf-ffi/tests/ffi_tests.rs: parity_cli_survives_malformed_lines_and_answers_each"
+
+[[gates.binding]]
+clause = "unhappy.crypto_tamper"
+proof = "crates/daf-crypto/tests/envelope.rs: ml_kem_ciphertext_and_nonce_tamper_fail_closed + signed_entry_every_field_tamper_fails_closed + ml_dsa_empty_and_truncated_signatures_are_rejected"
+
+[[gates.binding]]
+clause = "unhappy.messaging_frames"
+proof = "crates/daf-messaging/tests/unhappy_path.rs: secure_receive_refuses_foreign_unsigned_and_tampered_frames + secure_send_refuses_an_empty_recipient_key + oversized_job_body_is_refused_before_sealing"
+
+[[gates.binding]]
+clause = "unhappy.config_bounds"
+proof = "crates/daf-messaging/tests/unhappy_path.rs: every_worker_pool_config_bound_refuses_typed + config_validation_ok_implies_every_bound_holds"
+
+[[gates.binding]]
+clause = "unhappy.signed_subject"
+proof = "crates/daf-core/tests/unhappy_path.rs: signed_subject_tamper_matrix_fails_closed + signed_authorizer_refuses_unsigned_wrong_type_and_unlisted + subject_canonical_bytes_are_injective_over_fields"
+
+[[gates.binding]]
+clause = "unhappy.agents_registry"
+proof = "crates/daf-agents/tests/agents.rs: duplicate_tool_registration_is_refused_not_shadowed + empty_and_case_shifted_tool_names_are_unknown + malformed_tool_input_is_a_typed_refusal + non_object_arguments_are_refused_on_the_application_leg"
+
+[[gates.binding]]
+clause = "unhappy.algorithm_range"
+proof = "crates/daf-algorithms/tests/fibonacci_tests.rs: fib_refuses_negative_overflowing_and_wrong_type_inputs"
+
+[[gates.binding]]
+clause = "unhappy.runtime_entry"
+proof = "crates/daf-runtime/tests/unhappy_path.rs: runtime_block_on_and_handle_spawn_actually_run + handle_current_outside_a_runtime_fails_loudly"
+
+[[gates.binding]]
+clause = "unhappy.repository_cas"
+proof = "crates/daf-repository/tests/unhappy_path.rs: cas_edges_refuse_missing_and_stale_without_side_effects"
+
+[[gates.binding]]
+clause = "unhappy.cache_facade"
+proof = "crates/daf-six/tests/facade.rs: facade_absent_keys_and_repeated_invalidation_are_safe"
+
+[[gates.binding]]
+clause = "unhappy.lock_contention"
+proof = "crates/daf-core/tests/unhappy_path.rs: lock_registry_serializes_the_same_resource_under_contention"
+
+[[gates.binding]]
+clause = "unhappy.bounded_fuzz"
+proof = "crates/daf-http/tests/router_unhappy.rs: arbitrary_post_bodies_never_produce_a_500 + arbitrary_query_paths_never_produce_a_500"

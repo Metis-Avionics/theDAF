@@ -81,6 +81,13 @@ pub fn decode(label: &str, input: &str) -> Result<Vec<u8>, IdentityError> {
     {
         return Err(bad("bundle starts with a different section"));
     }
+    // Leading non-whitespace before the section is refused too: a
+    // document that merely CONTAINS a PEM section is not that section.
+    if let Some(first) = input.find(BEGIN)
+        && !input[..first].trim().is_empty()
+    {
+        return Err(bad("leading bytes before PEM section"));
+    }
     let section = decode_section(label, input)?;
     let trailer = input.get(section.consumed_end..).unwrap_or_default();
     if !trailer.trim().is_empty() {
@@ -120,13 +127,19 @@ pub fn decode_bundle(sections: &str, label: &str) -> Result<Vec<Vec<u8>>, Identi
     Ok(out)
 }
 
-/// Is every line either blank, a PEM marker, or base64?
+/// Is every line either blank, a known-label PEM marker, or base64?
+/// Unknown section labels are refused: a bundle carrying a section this
+/// codec does not own (e.g. TRUSTED CERTIFICATE) must not be silently
+/// skipped past.
 fn skipped_is_sections_or_base64(skipped: &str) -> bool {
+    const KNOWN: [&str; 3] = ["CERTIFICATE", "PRIVATE KEY", "PUBLIC KEY"];
     let verdict = skipped.lines().all(|line| {
         let line = line.trim();
         line.is_empty()
-            || line.starts_with("-----BEGIN")
-            || line.starts_with("-----END")
+            || KNOWN.iter().any(|label| {
+                line == format!("-----BEGIN {label}-----")
+                    || line == format!("-----END {label}-----")
+            })
             || is_base64_line(line)
     });
     debug_assert!(

@@ -1,0 +1,99 @@
+=== 2026-12-30T08:50:52+00:00 host=htch-runtime ===
+podman version 4.9.3
+--- pull docker.io/floci/floci:latest ---
+Trying to pull docker.io/floci/floci:latest...
+Getting image source signatures
+Copying blob sha256:1b9e6a616fbb71e9c29112b2ea38563e06775cfd577a88f1f48bdceecbd50077
+Copying blob sha256:dada2ebd08b720b094ee9f2416f0ae85557ee667a5f29936d210a79e214d55c0
+Copying blob sha256:f51ae06748508005a004b61c7b3ad8c867cb3b0fc0f36c9501e779711fe0525f
+Copying blob sha256:7a06316e28b8436cc5c5784eb8220be416e46496e708f4fabb4a42f070e4254a
+Copying blob sha256:56434d867337e5a3f2b703e9eb955ed83e4aa466f2ba49bdcccc26f88469a7b0
+Copying blob sha256:9a1336307dc7b520cd8637688810649de2080fd517d2f121f6d1fa6613558ba2
+Copying config sha256:14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+Writing manifest to image destination
+14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374
+--- run ---
+time="2026-12-30T08:51:02Z" level=error msg="Unmounting /var/lib/containers/storage/overlay/41545f2625bf827d5252bca5595cde2583630191ad4fc0df98a8f6d216915dae/merged: invalid argument"
+time="2026-12-30T08:51:02Z" level=error msg="Preparing container 6c913a7a7053e3ba7f3d3ba9de735fa105882392f855e00e9d55f070d4ae4f6f: netavark: invalid version number"
+Error: mounting storage for container 6c913a7a7053e3ba7f3d3ba9de735fa105882392f855e00e9d55f070d4ae4f6f: creating overlay mount to /var/lib/containers/storage/overlay/41545f2625bf827d5252bca5595cde2583630191ad4fc0df98a8f6d216915dae/merged, mount_data="lowerdir=/var/lib/containers/storage/overlay/l/4AIBFO4OJTLIQ2G4DEKZQ4BCS4:/var/lib/containers/storage/overlay/l/KEOOXSOKXRMLDYRXM4S34O26H6:/var/lib/containers/storage/overlay/l/BHZ62U2F6OUZLQJZTRNRQ3DGT2:/var/lib/containers/storage/overlay/l/32SD52P2MKO2RTXC7BLFCT4IIB:/var/lib/containers/storage/overlay/l/YJFDOYXHWJU2NEAA2YU5HVGYGO:/var/lib/containers/storage/overlay/l/OKQUJM6X6NMWLK635PCY4R6IXM,upperdir=/var/lib/containers/storage/overlay/41545f2625bf827d5252bca5595cde2583630191ad4fc0df98a8f6d216915dae/diff,workdir=/var/lib/containers/storage/overlay/41545f2625bf827d5252bca5595cde2583630191ad4fc0df98a8f6d216915dae/work": using mount program /usr/bin/fuse-overlayfs: unknown argument ignored: lazytime
+fuse: device not found, try 'modprobe fuse' first
+fuse-overlayfs: cannot mount: No such file or directory
+: exit status 1
+RUN FAILED
+
+=== ADDENDUM 2026-12-30 — container run blocked in this sandbox; Floci then ran for real as the extracted native binary ===
+[The section above is the first attempt verbatim: image pull SUCCEEDED, container start FAILED.]
+
+--- Attempt 2: fully-qualified pull (default storage) ---
+$ podman pull floci/floci:latest
+Error: short-name "floci/floci:latest" did not resolve to an alias and no unqualified-search registries are defined in "/etc/containers/registries.conf"  (EXIT 125)
+$ timeout 300 podman pull docker.io/floci/floci:latest   -> EXIT 0
+  image id 14f0bbbba3300a317f5fda6e2a56228f0486de9c47f6dc719dc8827ae6845374, 436 MB, FLOCI_VERSION=2.7.0 (image config, build 2026-12-15)
+
+--- Attempt 3: vfs storage driver on default root ---
+Error: database graph driver "" does not match our graph driver "vfs": database configuration mismatch (EXIT 125)
+--- Attempt 4: vfs pull into /tmp/floci-storage ---
+Error: ... write /app/application: no space left on device  (/tmp is a 512 MB tmpfs in this sandbox)
+--- Attempt 5: vfs pull into /var/tmp/floci-storage -> PULL OK; run with published port ---
+Error: netavark: invalid version number (EXIT 126)  [netavark binary absent: `which netavark` -> command not found]
+--- Attempt 6: vfs run --network host ---
+Error: crun: create keyring ...: Operation not permitted: OCI permission denied (EXIT 126)
+CONCLUSION (container path): podman CAN pull in this sandbox but CANNOT start containers
+(no /dev/fuse for fuse-overlayfs, no netavark, crun keyring not permitted).
+
+--- Attempt 7 (SUCCEEDED): run the image's own GraalVM native binary directly on the host ---
+The vfs pull had already unpacked the image layers. The image entrypoint/cmd is
+/app/application (ELF x86-64, 412,748,112 bytes) with LD_LIBRARY_PATH=/app, WorkingDir=/app.
+Executed from the top layer dir (/var/tmp/floci-storage/vfs/dir/76d9520a.../app):
+  LD_LIBRARY_PATH=$PWD ./application -Dquarkus.http.host=0.0.0.0 -Dfloci.security.allow-unsafe-network-exposure=true
+Startup log (captured in session; raw log file was on tmpfs and was lost when the sandbox VM restarted mid-session — startup lines below are verbatim from the captured output):
+  "floci 2.7.0 native (powered by Quarkus 4.0.1) started in 1.095s. Listening on: http://0.0.0.0:4566"
+  WARNs: DockerUnavailableException — "Docker daemon is unreachable" (expected: no container runtime
+  usable here; only Docker-backed services such as Lambda/RDS/EC2 are affected — SQS is in-process).
+Health check (REAL, captured):
+  GET http://localhost:4566/ -> 200
+  GET http://localhost:4566/_floci/health ->
+    {"status":"UP","cloud":"aws","services":{... "sqs":"running","s3":"running","lambda":"running",
+     "dynamodb":"running", ... ~140 services "running" ...},"edition":"community",
+     "original_edition":"floci-always-free","version":"2.7.0"}
+
+--- Benchmark (REAL numbers, this sandbox host: 1.5 shared vCPU / 6 GiB VM) ---
+$ python3 floci/bench_sqs.py --endpoint http://localhost:4566 --n 2000 --payload-bytes 256 --out evidence/floci-kpis.json
+(queue created via SQS Query protocol CreateQueue; producer+consumer concurrent; see floci-kpis.json)
+{
+  "scope": "Floci local emulator (localhost:4566), single host, SQS Query protocol, stdlib Python client, 1 producer + 1 consumer thread, batch receive/delete = 10",
+  "not_scope": "NOT real AWS SQS; NOT production performance; NOT the theDAF+Apalis native side (separate lane)",
+  "endpoint": "http://localhost:4566",
+  "queue": "floci-bench",
+  "n_requested": 2000,
+  "n_received": 2000,
+  "payload_bytes": 256,
+  "wall_s": 107.402,
+  "throughput_msgs_per_s_overall": 18.62,
+  "send_api_latency": {
+    "count": 2000,
+    "min_ms": 3.554,
+    "p50_ms": 56.133,
+    "p95_ms": 106.316,
+    "p99_ms": 178.615,
+    "max_ms": 905.988,
+    "mean_ms": 53.591
+  },
+  "end_to_end_queue_roundtrip_latency": {
+    "count": 2000,
+    "min_ms": 3.37,
+    "p50_ms": 99.529,
+    "p95_ms": 217.165,
+    "p99_ms": 304.301,
+    "max_ms": 948.501,
+    "mean_ms": 112.216
+  },
+  "error": null
+}
+INTERPRETATION GUARDRAIL: overall throughput (18.62 msg/s) is PRODUCER-BOUND, not Floci-bound:
+the single-threaded producer issues sends sequentially, so ceiling = 1 / send-latency
+(1 / 53.6 ms mean ≈ 18.7 msg/s — matches). The latency percentiles are the usable baseline
+numbers; a saturation-throughput run needs a parallel producer (see FLOCI.md, OWED items).
+TEARDOWN: the Floci process and the /var/tmp vfs storage were destroyed by a sandbox VM
+restart during the session (post-restart the VM has no podman at all). The benchmark had
+already completed and its KPIs were already written to evidence/floci-kpis.json before that.

@@ -34,7 +34,11 @@ impl TransportIdentity {
     /// Loud shape check: a fabric endpoint cannot connect nameless or
     /// chainless.
     pub fn validate(&self) -> Result<(), FabricTransportError> {
-        if self.common_name.is_empty() || self.leaf_der.is_empty() || self.chain_der.is_empty() {
+        if self.common_name.is_empty()
+            || self.leaf_der.is_empty()
+            || self.chain_der.is_empty()
+            || self.chain_der.iter().any(|der| der.is_empty())
+        {
             return Err(FabricTransportError::MalformedIdentity);
         }
         Ok(())
@@ -61,6 +65,18 @@ pub struct FabricProfile {
     pub transport: TransportIdentity,
     /// The sealed-envelope half of the pairing.
     pub envelope: EnvelopeIdentity,
+}
+
+impl FabricProfile {
+    /// Both halves must be named: an empty envelope `key_id` pairs with
+    /// nothing and must never validate as a fabric profile.
+    pub fn validate(&self) -> Result<(), FabricTransportError> {
+        self.transport.validate()?;
+        if self.envelope.key_id.is_empty() {
+            return Err(FabricTransportError::MalformedIdentity);
+        }
+        Ok(())
+    }
 }
 
 /// What a channel actually got — loud even on success: a [`PlaintextConnector`]
@@ -140,7 +156,7 @@ impl FabricConnector for PlaintextConnector {
         profile: &FabricProfile,
         endpoint: &str,
     ) -> Result<FabricChannel, FabricTransportError> {
-        profile.transport.validate()?;
+        profile.validate()?;
         if endpoint.is_empty() {
             return Err(FabricTransportError::ProfileMismatch("empty endpoint"));
         }

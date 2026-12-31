@@ -207,10 +207,12 @@ impl BreakerLadder {
             );
             Self::map_event(&event, worker)
         });
-        debug_assert_eq!(
-            self.breaker.consecutive_failures(),
-            0,
-            "a resolved success cleans the failure count"
+        // A probe/closed success cleans the count; a stale success while
+        // Open neither recovers nor cleans it (only a probe verifies).
+        debug_assert!(
+            self.breaker.state() != BreakerState::Closed
+                || self.breaker.consecutive_failures() == 0,
+            "a closed rung after success reports a clean count"
         );
         recovered
     }
