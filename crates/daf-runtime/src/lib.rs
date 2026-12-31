@@ -1,22 +1,30 @@
-//! One tokio runtime for the whole process, and the `Handle`/`Runtime` surface
-//! that keeps spawn/block-on from racing an un-initialised runtime.
-#![allow(clippy::assertions_on_constants)]
-use std::sync::OnceLock;
+//! A thin wrapper over tokio's `Runtime`/`Handle` for DAF crates that want
+//! a DAF-named runtime type.
+//!
+//! There is deliberately no process-global runtime and no install step:
+//! an earlier revision carried a `static RUNTIME: OnceLock<Runtime>` that
+//! nothing ever set, plus `debug_assert!`s on it in every method — so in
+//! debug builds every call panicked, and the crate docs claimed an
+//! initialisation guarantee that never existed (audit #38). What remains
+//! is tokio's own contract, stated plainly on each method.
 use tokio::runtime::Runtime as TokioRuntime;
 
-static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-
 #[derive(Debug, Clone)]
-/// A cloneable handle onto the process runtime.
+/// A cloneable handle onto a tokio runtime.
 pub struct Handle {
     inner: tokio::runtime::Handle,
 }
 
 impl Handle {
-    /// The handle for the current thread's runtime; a debug assert fails here
-    /// if the runtime was never entered, so tests fail at the call site.
+    /// The handle for the runtime context the current thread is inside.
+    ///
+    /// Panics if called outside a runtime context — that is tokio's
+    /// contract for `tokio::runtime::Handle::current`, unchanged here.
     pub fn current() -> Self {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
+        debug_assert!(
+            tokio::runtime::Handle::try_current().is_ok(),
+            "Handle::current called outside a runtime context"
+        );
         Self {
             inner: tokio::runtime::Handle::current(),
         }
@@ -28,14 +36,14 @@ impl Handle {
         F: std::future::Future + Send + 'static,
         F::Output: Send + 'static,
     {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
         self.inner.spawn(future);
     }
 }
 
 #[derive(Debug)]
-/// The process runtime wrapper; construct one, install it, and drive work
-/// through handles built from it.
+/// A tokio multi-threaded runtime under a DAF name. Construct one and
+/// drive work through it or through handles built from it; nothing is
+/// installed globally.
 pub struct Runtime {
     inner: TokioRuntime,
 }
@@ -48,7 +56,6 @@ impl Runtime {
 
     /// A handle onto this runtime.
     pub fn handle(&self) -> Handle {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
         Handle {
             inner: self.inner.handle().clone(),
         }
@@ -60,7 +67,10 @@ impl Runtime {
     where
         F: std::future::Future,
     {
-        debug_assert!(RUNTIME.get().is_some(), "tokio runtime not initialised");
+        debug_assert!(
+            tokio::runtime::Handle::try_current().is_err(),
+            "Runtime::block_on called from inside a runtime context (tokio panics here)"
+        );
         self.inner.block_on(future)
     }
 }
