@@ -671,8 +671,16 @@ impl DafCacheExt for DafCache {
 // ---------------------------------------------------------------------------
 
 /// `Moka` (`moka::sync::Cache`) `thesix::CacheTier`. `K=String`, `V: IntegrityCheck`. `BackendKind::Moka`.
+///
+/// TTL semantics (shared with `PostgresCache`, issue #73): the `ttl` argument
+/// to `set` is honoured, never silently dropped. `None` means the entry never
+/// expires; `Some(d)` with `d > 0` means the entry expires `d` after the
+/// `set`; `Some(Duration::ZERO)` is already elapsed, so the entry is a miss
+/// on the next read. Moka has no per-entry TTL on a plain `insert`, so the
+/// deadline is stored beside the value and enforced (with eviction of the
+/// dead entry) on read.
 pub struct MokaCache<V> {
-    inner: moka::sync::Cache<Vec<u8>, V>,
+    inner: moka::sync::Cache<Vec<u8>, (V, Option<std::time::Instant>)>,
     tier: thesix::TierId,
     capacity: Option<usize>,
 }
@@ -729,16 +737,31 @@ where
 
     async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        Ok(self.inner.get(&key.0.to_vec()))
+        let key = key.0.to_vec();
+        match self.inner.get(&key) {
+            Some((value, deadline)) => {
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    // Elapsed TTL: a miss, and the dead entry goes with it.
+                    self.inner.invalidate(&key);
+                    Ok(None)
+                } else {
+                    Ok(Some(value))
+                }
+            }
+            None => Ok(None),
+        }
     }
     async fn set(
         &self,
         key: &thesix::KeyRef<'_>,
         value: V,
-        _ttl: Option<std::time::Duration>,
+        ttl: Option<std::time::Duration>,
     ) -> Result<(), thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        self.inner.insert(key.0.to_vec(), value);
+        // `checked_add`: an absurd TTL that overflows `Instant` is treated as
+        // "no deadline" rather than panicking on a caller's input.
+        let deadline = ttl.and_then(|d| std::time::Instant::now().checked_add(d));
+        self.inner.insert(key.0.to_vec(), (value, deadline));
         Ok(())
     }
     async fn remove(&self, key: &thesix::KeyRef<'_>) -> Result<(), thesix::CacheError> {
@@ -748,7 +771,18 @@ where
     }
     async fn contains(&self, key: &thesix::KeyRef<'_>) -> Result<bool, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        Ok(self.inner.contains_key(&key.0.to_vec()))
+        let key = key.0.to_vec();
+        match self.inner.get(&key) {
+            Some((_, deadline)) => {
+                if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
+                    self.inner.invalidate(&key);
+                    Ok(false)
+                } else {
+                    Ok(true)
+                }
+            }
+            None => Ok(false),
+        }
     }
 }
 
@@ -758,6 +792,17 @@ where
 // ---------------------------------------------------------------------------
 
 /// `Postgres` `thesix::CacheTier`. `K=String`, `V: ByteValue`. `BackendKind::Postgres`.
+///
+/// TTL semantics (shared with `MokaCache`, issue #73): the `ttl` argument to
+/// `set` is persisted in the `expires_at` column and enforced on read, never
+/// silently dropped. `None` stores `NULL` and never expires; `Some(d)` with
+/// `d > 0` stores `now() + d`; `Some(Duration::ZERO)` stores `now()`, which
+/// every later read sees as already elapsed, so the entry is an immediate
+/// miss. Expired rows are invisible to `get`/`contains` whether or not they
+/// have been physically deleted; they are overwritten by the next `set` of
+/// the same key. Rows written before the `expires_at` column existed carry
+/// `NULL` after migration and so keep their historical never-expire
+/// behaviour — the migration never retroactively expires live data.
 pub struct PostgresCache<V> {
     pool: sqlx::PgPool,
     table: String,
@@ -769,7 +814,8 @@ impl<V> PostgresCache<V>
 where
     V: Clone + Send + Sync + 'static + thesix::IntegrityCheck + thesix::ByteValue,
 {
-    /// Connect. `table` quoted; `schema` simple `key BYTEA PRIMARY KEY, value BYTEA`. `P=StrictPolicy`.
+    /// Connect. `table` quoted; schema `key BYTEA PRIMARY KEY, value BYTEA NOT NULL, expires_at TIMESTAMPTZ`
+    /// (the `expires_at` column is added by migration when an older table lacks it). `P=StrictPolicy`.
     ///
     /// # Errors
     /// `thesix::CacheError`.
@@ -781,9 +827,18 @@ where
         debug_assert!(!table.is_empty(), "table");
         // `table` caller-provided; use quoted identifier. Create if absent.
         let create = format!(
-            "CREATE TABLE IF NOT EXISTS \"{table}\" (key BYTEA PRIMARY KEY, value BYTEA NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS \"{table}\" (key BYTEA PRIMARY KEY, value BYTEA NOT NULL, expires_at TIMESTAMPTZ)"
         );
         sqlx::query(&create)
+            .execute(&pool)
+            .await
+            .map_err(|_| thesix::CacheError::TierUnavailable)?;
+        // Migration for tables created before TTL support (issue #73):
+        // adding the column is idempotent, and existing rows get `NULL`
+        // (never expires), preserving their pre-fix behaviour.
+        let migrate =
+            format!("ALTER TABLE \"{table}\" ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ");
+        sqlx::query(&migrate)
             .execute(&pool)
             .await
             .map_err(|_| thesix::CacheError::TierUnavailable)?;
@@ -833,7 +888,10 @@ where
 
     async fn get(&self, key: &thesix::KeyRef<'_>) -> Result<Option<V>, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        let sql = format!("SELECT value FROM \"{}\" WHERE key = $1", self.table);
+        let sql = format!(
+            "SELECT value FROM \"{}\" WHERE key = $1 AND (expires_at IS NULL OR expires_at > now())",
+            self.table
+        );
         let row: Option<(Vec<u8>,)> = sqlx::query_as(&sql)
             .bind(key.0)
             .fetch_optional(&self.pool)
@@ -848,17 +906,26 @@ where
         &self,
         key: &thesix::KeyRef<'_>,
         value: V,
-        _ttl: Option<std::time::Duration>,
+        ttl: Option<std::time::Duration>,
     ) -> Result<(), thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
         let bytes = value.encode_bytes()?;
+        // The deadline is computed by the database (`now() + ttl`) so the
+        // stored expiry and the read-side `now()` predicate share one clock.
+        // `None` binds NULL, which the CASE turns into a NULL `expires_at`
+        // (never expires); `Some(0)` yields `now()`, already elapsed by the
+        // time any read runs.
+        let ttl_secs: Option<f64> = ttl.map(|d| d.as_secs_f64());
         let sql = format!(
-            "INSERT INTO \"{}\" (key,value) VALUES ($1,$2) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+            "INSERT INTO \"{}\" (key, value, expires_at) VALUES ($1, $2, \
+             CASE WHEN $3::float8 IS NULL THEN NULL ELSE now() + ($3::float8 * interval '1 second') END) \
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at",
             self.table
         );
         sqlx::query(&sql)
             .bind(key.0)
             .bind(bytes)
+            .bind(ttl_secs)
             .execute(&self.pool)
             .await
             .map_err(|_| thesix::CacheError::TierUnavailable)?;
@@ -876,7 +943,10 @@ where
     }
     async fn contains(&self, key: &thesix::KeyRef<'_>) -> Result<bool, thesix::CacheError> {
         debug_assert!(!key.0.is_empty() || key.0.is_empty(), "key");
-        let sql = format!("SELECT 1 FROM \"{}\" WHERE key = $1 LIMIT 1", self.table);
+        let sql = format!(
+            "SELECT 1 FROM \"{}\" WHERE key = $1 AND (expires_at IS NULL OR expires_at > now()) LIMIT 1",
+            self.table
+        );
         let row: Option<(i32,)> = sqlx::query_as(&sql)
             .bind(key.0)
             .fetch_optional(&self.pool)
