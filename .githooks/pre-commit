@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# ─────────────────────────────────────────────────────────────────────────────
+# pre-commit — the CI-mirror fast lane + tetanus quick-greps + YAML parse.
+#
+# Ported from .githooks/pre-commit in /home/mint/directus-rs and mitred (the
+# mitred port is the directus-rs template materialized as ci-battery.sh; see
+# its PIPELINE_PARITY.md, and theDAF's ./PIPELINE_PARITY.md lineage note).
+# Same lane model, theDAF's runner (a hybrid python+rust repo, so the battery
+# lives in scripts/ci-battery.sh and the hooks and CI are the SAME gate at
+# different scopes; the battery is declared ONCE, every lane is a projection
+# of that one list):
+#
+#   pre-commit → bash scripts/ci-battery.sh fast   (ruff + fmt + clippy +
+#                                                  cargo check + pytest
+#                                                  collect-only)
+#   pre-push   → bash scripts/ci-battery.sh full   (the ci.yml job closure)
+#   CI         → the same closure, line-identical per job
+#                (.github/workflows/ci.yml; parity note in the workflow)
+#
+# AFTER the lane steps, this hook adds the cheap tetanus quick-greps on ADDED
+# lines of the staged diff — the grep-level mirror of scripts/power_of_ten_rust.py,
+# rules 7 and 1. The rules are portable greps, so they live standalone in
+# .githooks/lib/tetanus_quick_greps.sh (sourced here; runnable on their own
+# for proof/negative cases).
+#
+# AFTER that, the workflow YAML parse gate (GitHub "workflow file issue"
+# class) on staged .github/workflows/*.yml.
+#
+# Commit-message authorship is enforced by .githooks/commit-msg, NOT here.
+#
+# Emergency bypass: `git commit --no-verify`. Bypassed pushes are escalated
+# to the user.
+# ─────────────────────────────────────────────────────────────────────────────
+set -u
+
+deny() { echo "pre-commit: $*" >&2; exit 1; }
+
+REPO_ROOT="$(git rev-parse --show-toplevel)" \
+    || deny "not inside a git repository (hooks are wired via core.hooksPath .githooks)"
+cd "$REPO_ROOT" || deny "cannot cd to repo root $REPO_ROOT"
+
+# ── Lane steps: the same battery CI runs, fast scope (ruff/fmt/clippy/compile/collect)
+bash scripts/ci-battery.sh fast \
+    || deny "scripts/ci-battery.sh fast (the pre-commit lane: ruff + rustfmt + clippy + compilation + pytest collect, mirroring CI) failed — fix and restage. The full battery still runs at pre-push."
+
+# ── Additive: tetanus quick-rules on the staged diff (cheap, grep-level) ────
+# shellcheck source=.githooks/lib/tetanus_quick_greps.sh
+. .githooks/lib/tetanus_quick_greps.sh
+tetanus_quick_greps \
+    || deny "tetanus quick-greps failed on the staged diff (see above)."
+
+# ── Additive: workflow YAML parse gate (GitHub "workflow file issue" class) ──
+staged_yml=$(git diff --cached --name-only | grep "^\.github/workflows/.*\.yml$" || true)
+if [ -n "$staged_yml" ]; then
+    for f in $staged_yml; do
+        python3 -c "import yaml" 2> /dev/null || {
+            echo "pre-commit: PyYAML is missing — the staged workflow files cannot be parse-checked. Run without staging .github/workflows/*, or install PyYAML (pip install pyyaml)." >&2
+            exit 1
+        }
+        python3 -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" "$f" || {
+            echo "$f: YAML parse failure (GitHub would reject this workflow file)" >&2
+            exit 1
+        }
+        echo "yaml-ok: $f"
+    done
+fi
+
+exit 0
