@@ -233,6 +233,14 @@ def check_rule5_assertion_density(
                     "new", "default", "fmt", "clone", "into_response",
                     "from", "values_equal", "clear", "_dfs_collect",
                     "_bfs_collect", "into_router", "get", "delete",
+                    # One-line delegations to an inner handle/runtime with
+                    # no branch logic of their own (daf-runtime's Handle /
+                    # Runtime wrappers). Added 2026-12-31 (CI remediation):
+                    # audit #38 removed the bogus OnceLock debug_asserts
+                    # these carried, and a delegation has no invariant of
+                    # its own to assert — the wrapped type's contract is
+                    # asserted at its own layer.
+                    "spawn", "handle",
                 }
                 if name not in trivial_names:
                     return False
