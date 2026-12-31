@@ -19,13 +19,13 @@ importers:
     dependencies:
       '@auth/prisma-adapter':
         specifier: ^2.7.2
-        version: 2.11.3(@prisma/client@6.19.3(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2))
+        version: 2.11.3(@prisma/client@7.10.1(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2))
       '@metis/daf':
         specifier: workspace:*
         version: link:../../packages/daf
       '@prisma/client':
-        specifier: ^6.6.0
-        version: 6.19.3(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)
+        specifier: ^7.10.1
+        version: 7.10.1(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)
       '@t3-oss/env-nextjs':
         specifier: ^0.12.0
         version: 0.12.0(typescript@7.1.2)(zod@4.6.6)
@@ -642,12 +642,15 @@ packages:
   '@panva/hkdf@1.2.1':
     resolution: {integrity: sha512-6oclG6Y3PiDFcoyk8srjLfVKyMfVCKJ27JwNPViuXziFpmdz+MZnZN/aKY0JGXgYuO/VghU0jcOAZgWXZ1Dmrw==}
 
-  '@prisma/client@6.19.3':
-    resolution: {integrity: sha512-mKq3jQFhjvko5LTJFHGilsuQs+W+T3Gm451NzuTDGQxwCzwXHYnIu2zGkRoW+Exq3Rob7yp2MfzSrdIiZVhrBg==}
-    engines: {node: '>=18.18'}
+  '@prisma/client-runtime-utils@7.10.1':
+    resolution: {integrity: sha512-AzoATVIgmO3lcZfM443+9SI7+cyLMW2+Psw4op8WQHpHvHCX//CKxv8fwhiL0yGWF8DjdQrFewxrZo5McBdB8g==}
+
+  '@prisma/client@7.10.1':
+    resolution: {integrity: sha512-5tgAbFGh//zVOC6WPNVgziOErJHYkUE+wmqCwbIyq6IrTXUYtv9y2iBFGh/Owo99Mx0+cr0j1FOrxkYBMuyhaQ==}
+    engines: {node: ^20.19 || ^22.12 || >=24.0}
     peerDependencies:
       prisma: '*'
-      typescript: '>=5.1.0'
+      typescript: '>=5.4.0'
     peerDependenciesMeta:
       prisma:
         optional: true
@@ -2227,10 +2230,10 @@ snapshots:
       preact: 10.24.3
       preact-render-to-string: 6.5.11(preact@10.24.3)
 
-  '@auth/prisma-adapter@2.11.3(@prisma/client@6.19.3(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2))':
+  '@auth/prisma-adapter@2.11.3(@prisma/client@7.10.1(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2))':
     dependencies:
       '@auth/core': 0.41.3
-      '@prisma/client': 6.19.3(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)
+      '@prisma/client': 7.10.1(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)
     transitivePeerDependencies:
       - '@simplewebauthn/browser'
       - '@simplewebauthn/server'
@@ -2549,7 +2552,11 @@ snapshots:
 
   '@panva/hkdf@1.2.1': {}
 
-  '@prisma/client@6.19.3(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)':
+  '@prisma/client-runtime-utils@7.10.1': {}
+
+  '@prisma/client@7.10.1(prisma@6.19.3(typescript@7.1.2))(typescript@7.1.2)':
+    dependencies:
+      '@prisma/client-runtime-utils': 7.10.1
     optionalDependencies:
       prisma: 6.19.3(typescript@7.1.2)
       typescript: 7.1.2
