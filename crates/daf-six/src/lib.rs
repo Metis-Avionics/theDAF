@@ -1,10 +1,9 @@
-//! `daf-six` — the thesix-facing cache façade, the plan-of-record name
-//! consumers import instead of reaching into `daf-core`'s lib root.
+//! `daf-six` — the thesix-facing integration crate of the Data Access
+//! Factory: the one workspace crate that defines DAF's surface over
+//! `thesix`, so the foundation (`daf-core`) carries no `thesix` dependency
+//! at all (F-1, full move — Leo's decision, 2026-12-31).
 //!
-//! Re-export only: `daf-core` keeps its own 0.3.x definitions (DAF's cache
-//! authority — generation, native `thesix::CacheManager` ladder, context and
-//! extension trait — lives there), and this crate is the stable downstream
-//! surface over them:
+//! Defined here, not re-exported:
 //!
 //! * [`Generation`] — the cache-generation wrapper (`Missing | Valid(thesix::Generation)`);
 //! * [`DafCache`] / [`DafCacheValue`] — the native cache alias and its value enum;
@@ -12,14 +11,29 @@
 //!   L0..L5 ladder builder;
 //! * [`DafCacheExt`] — `daf_get`/`daf_set`/`daf_remove`/`daf_invalidate` plus the
 //!   generation control plane, with thesix's miss sentinel mapped to `Ok(None)`;
-//! * [`MokaCache`] — the user-selected `moka` `thesix::CacheTier` rung;
-//! * [`CacheError`] with the `From<thesix::CacheError>` mapping (the mapping is a
-//!   daf-core trait impl, so it applies to the re-exported error verbatim).
+//! * [`MokaCache`] / [`PostgresCache`] — the user-selected `thesix::CacheTier`
+//!   rungs DAF provides (thesix does not implement those backends natively);
+//! * [`CacheError`] with the `From<thesix::CacheError>` mapping defined in
+//!   this crate, where the orphan rule permits it.
 //!
-//! There is deliberately no second definition of anything here — a façade that
-//! redefines is a fork that drifts.
+//! `daf-core` depends on this crate and re-exports every name above, so
+//! existing `daf_core::…` paths keep working; new code should import the
+//! cache surface from `daf_six` directly. There is deliberately no second
+//! definition of anything in either crate — a façade that redefines is a
+//! fork that drifts, and a foundation that wraps its integration layer is
+//! the same drift wearing a different hat.
 
-pub use daf_core::{
-    CacheError, DafCache, DafCacheExt, DafCacheValue, Generation, MokaCache, cache_context,
+// The moved tier impls carry daf-core's pinned-assertion style (asserts on
+// constants as compile-time contract markers); daf-core homes the same
+// allow at its root, and the moved code keeps the posture it was written
+// against.
+#![allow(clippy::assertions_on_constants)]
+
+mod cache;
+mod generation;
+
+pub use cache::{
+    CacheError, DafCache, DafCacheExt, DafCacheValue, MokaCache, PostgresCache, cache_context,
     native_cache,
 };
+pub use generation::Generation;

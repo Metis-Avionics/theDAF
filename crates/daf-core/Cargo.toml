@@ -1,8 +1,13 @@
 [package]
 name = "daf-core"
-# 0.3.5 band: carries the `thesix =0.6.2` row to the index (see the
-# workspace Cargo.toml note) so daf-application 0.3.4 and the tail resolve.
-version = "0.3.5"
+# 0.4.0 (F-1 full move, 2026-12-31): the `thesix` dependency is GONE from
+# this crate. The whole thesix-facing cache surface (Generation, DafCache /
+# DafCacheValue / DafCacheExt, MokaCache, PostgresCache, CacheError with its
+# thesix mapping) is defined in daf-six and re-exported from this crate's
+# root, so `daf_core::…` paths are unchanged for consumers. Breaking: the
+# dependency direction inverts (daf-core now depends on daf-six), and the
+# sqlx/moka dependencies leave with the tiers that used them.
+version = "0.4.0"
 edition.workspace = true
 license.workspace = true
 description = "Core traits, types, and error envelopes for the Data Access Factory (DAF)"
@@ -10,8 +15,7 @@ repository.workspace = true
 keywords = ["data-access", "repository", "cache"]
 
 [dependencies]
-sqlx = { version = "0.8", default-features = false, features = ["postgres","runtime-tokio"] }
-moka = { version = "0.12", default-features = false, features = ["sync"] }
+daf-six.workspace = true
 daf-crypto.workspace = true
 async-trait.workspace = true
 serde.workspace = true
@@ -21,6 +25,12 @@ thiserror.workspace = true
 sha2.workspace = true
 hex.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+# Test-only: daf-core's contract tests pin Generation's serde wire against
+# the real thesix counter and build keyrings from thesix::crypto. A
+# dev-dependency is not part of the published dependency graph — the F-1
+# severance (no thesix in `cargo tree -p daf-core`) is unaffected.
 thesix.workspace = true
 
 [lints]
